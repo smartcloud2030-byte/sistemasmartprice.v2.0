@@ -81,6 +81,20 @@ rotate_remote() {
   fi
 }
 
+# Envia pro Drive tentando de novo: o Google às vezes recusa com
+# "Quota exceeded ... Requests per minute" (403) — foi o que derrubou o
+# backup de 03/12/2026. Espera 10 min entre tentativas (até 4).
+enviar_drive() {
+  local arq="$1" t
+  for t in 1 2 3 4; do
+    if rclone copy "$arq" "$DRIVE_REMOTE" --tpslimit 4 --retries 5 --low-level-retries 20 2>"$ERR_LOG"; then
+      return 0
+    fi
+    [ "$t" -lt 4 ] && sleep 600
+  done
+  return 1
+}
+
 ERR_LOG=$(mktemp)
 
 # ── 1. Backup do banco (pg_dump) ──────────
@@ -116,13 +130,13 @@ if [ ! -s "$IMAGES_BACKUP_FILE" ]; then
 fi
 
 # ── 3. Envia os dois para o Google Drive ──────────
-if ! rclone copy "$DB_BACKUP_FILE" "$DRIVE_REMOTE" 2>"$ERR_LOG"; then
+if ! enviar_drive "$DB_BACKUP_FILE"; then
   report_status "failed" "Upload do banco para o Google Drive falhou: $(cat "$ERR_LOG")" "$(basename "$DB_BACKUP_FILE")"
   rm -f "$ERR_LOG"
   exit 1
 fi
 
-if ! rclone copy "$IMAGES_BACKUP_FILE" "$DRIVE_REMOTE" 2>"$ERR_LOG"; then
+if ! enviar_drive "$IMAGES_BACKUP_FILE"; then
   report_status "failed" "Upload das imagens para o Google Drive falhou: $(cat "$ERR_LOG")" "$(basename "$IMAGES_BACKUP_FILE")"
   rm -f "$ERR_LOG"
   exit 1
