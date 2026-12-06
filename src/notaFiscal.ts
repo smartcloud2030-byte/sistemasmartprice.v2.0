@@ -122,7 +122,7 @@ import JSZip from 'jszip';
 import { exigirAdmin, conferirSenha } from './lib/sessao';
 import { montarComprovanteNotaFiscalPdf, nomeArquivoComprovante, ComprovanteNotaFiscalInput, formatCnpj } from './lib/notaFiscalPdf';
 import { gerarDanfsePdf } from './lib/danfse';
-import { parseCnpjResponseEstruturado, CnpjDataEstruturado } from './lib/cnpjLookup';
+import { parseCnpjResponseEstruturado, CnpjDataEstruturado, corrigirCepTomador } from './lib/cnpjLookup';
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'postgres',
@@ -729,7 +729,11 @@ async function buscarTomador(cnpj: string): Promise<{ dados: CnpjDataEstruturado
         headers: { 'User-Agent': 'Mozilla/5.0 (SmartPrice NFS-e)', Accept: 'application/json' },
         signal: AbortSignal.timeout(15000),
       });
-      if (res.ok) return { dados: parseCnpjResponseEstruturado(await res.json()) };
+      if (res.ok) {
+        const dados = await corrigirCepTomador(parseCnpjResponseEstruturado(await res.json()), (u) =>
+          fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0 (SmartPrice NFS-e)' }, signal: AbortSignal.timeout(10000) }));
+        return { dados };
+      }
       erro = `consulta do CNPJ respondeu ${res.status}`;
     } catch (err: any) {
       erro = `consulta do CNPJ falhou (${err?.message || err})`;

@@ -56,6 +56,7 @@ export interface CnpjDataEstruturado {
   email: string;
   telefone: string;
   endereco: EnderecoEstruturado;
+  municipio?: string; // nome da cidade — usado só pra achar o CEP certo
 }
 
 export function parseCnpjResponseEstruturado(raw: any): CnpjDataEstruturado {
@@ -75,6 +76,7 @@ export function parseCnpjResponseEstruturado(raw: any): CnpjDataEstruturado {
       cep: (raw?.cep || '').toString().replace(/\D/g, ''),
       uf: (raw?.uf || '').trim(),
     },
+    municipio: (raw?.municipio || '').trim(),
   };
 }
 
@@ -95,6 +97,7 @@ function parseCnpjWs(raw: any): CnpjDataEstruturado {
       cep: (e.cep || '').toString().replace(/\D/g, ''),
       uf: (e.estado?.sigla || '').trim(),
     },
+    municipio: (e.cidade?.nome || '').trim(),
   };
 }
 
@@ -114,7 +117,7 @@ export async function fetchCnpjDataEstruturado(cnpj: string): Promise<CnpjDataEs
       const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${digits}`);
       if (res.ok) {
         const dados = parseCnpjResponseEstruturado(await res.json());
-        if (dados.nome) return dados;
+        if (dados.nome) return corrigirCepTomador(dados);
       }
       motivos.push(`BrasilAPI ${res.status}`);
       if (res.status === 404 || res.status === 400) { naoExiste = true; break; }
@@ -129,7 +132,7 @@ export async function fetchCnpjDataEstruturado(cnpj: string): Promise<CnpjDataEs
       const res = await fetch(`https://publica.cnpj.ws/cnpj/${digits}`);
       if (res.ok) {
         const dados = parseCnpjWs(await res.json());
-        if (dados.nome) return dados;
+        if (dados.nome) return corrigirCepTomador(dados);
       }
       motivos.push(`cnpj.ws ${res.status}`);
       if (res.status === 404 || res.status === 400) { naoExiste = true; break; }
@@ -141,4 +144,63 @@ export async function fetchCnpjDataEstruturado(cnpj: string): Promise<CnpjDataEs
   throw new Error(naoExiste
     ? 'CNPJ não encontrado na Receita — confira se os 14 dígitos estão certos.'
     : `Consulta do CNPJ fora do ar agora (${motivos.join(', ')}). Tente de novo em alguns minutos.`);
+}
+
+// --- CEP do tomador -------------------------------------------------------
+// Cidades que trocaram o CEP único (ex.: Canaã dos Carajás-PA, 68537-000) por
+// CEP por rua continuam com o CEP antigo no cadastro da Receita, e a NFS-e
+// Nacional recusa ("CEP ... não existe ou não pertence ao município"). Quando o
+// ViaCEP diz que o CEP não existe, procura o CEP certo pela rua + cidade.
+
+const semAcento = (t: string) =>
+  (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+
+// Tira tipo de logradouro e o que vem depois de SETOR/QUADRA/LOTE/KM etc.
+export function nomeDaRua(xLgr: string): string {
+  let t = semAcento(xLgr).replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  t = t.replace(/^(RUA|R|AVENIDA|AV|TRAVESSA|TV|RODOVIA|ROD|ESTRADA|ALAMEDA|AL|PRACA|PC|VIA|BR) /, '');
+  t = t.replace(/ (SETOR|QUADRA|QD|LOTE|LT|KM|BLOCO|SALA|N|NO|NUMERO|S N|SN)( .*)?$/, '');
+  return t.trim();
+}
+
+export interface ResultadoViaCep { cep: string; logradouro: string; bairro: string; ibge: string }
+
+// Escolhe o CEP entre os resultados do ViaCEP: mesma cidade (IBGE), mesma rua
+// (sem a palavra do meio errada, ex.: "Lírio Branco" x "Rio Branco") e, se
+// houver mais de um, o do mesmo bairro. Sem certeza, devolve ''.
+export function escolherCep(resultados: ResultadoViaCep[], rua: string, bairro: string, cMun: string): string {
+  const alvo = nomeDaRua(rua);
+  if (!alvo) return '';
+  const daRua = resultados.filter((r) => (!cMun || String(r.ibge) === cMun) && nomeDaRua(r.logradouro) === alvo);
+  if (!daRua.length) return '';
+  const b = semAcento(bairro);
+  const doBairro = b ? daRua.filter((r) => semAcento(r.bairro) === b) : [];
+  const escolhido = doBairro.length === 1 ? doBairro[0] : daRua.length === 1 ? daRua[0] : null;
+  return escolhido ? escolhido.cep.replace(/\D/g, '') : '';
+}
+
+type Buscar = (url: string) => Promise<Response>;
+
+export async function corrigirCepTomador<T extends CnpjDataEstruturado>(dados: T, buscar: Buscar = (u) => fetch(u)): Promise<T> {
+  const e = dados.endereco;
+  try {
+    if (e.cep.length === 8) {
+      const r = await buscar(`https://viacep.com.br/ws/${e.cep}/json/`);
+      if (!r.ok) return dados; // ViaCEP fora do ar: não mexe
+      const j: any = await r.json();
+      if (!j?.erro) return dados; // CEP existe
+    }
+    if (!e.uf || !dados.municipio) return dados;
+    const rua = nomeDaRua(e.xLgr);
+    if (rua.length < 3) return dados;
+    const url = `https://viacep.com.br/ws/${encodeURIComponent(e.uf)}/${encodeURIComponent(dados.municipio)}/${encodeURIComponent(rua)}/json/`;
+    const r = await buscar(url);
+    if (!r.ok) return dados;
+    const lista = await r.json();
+    const cep = Array.isArray(lista) ? escolherCep(lista, e.xLgr, e.xBairro, e.cMun) : '';
+    if (cep) return { ...dados, endereco: { ...e, cep } };
+  } catch {
+    // sem internet pro ViaCEP: segue com o CEP da Receita
+  }
+  return dados;
 }
