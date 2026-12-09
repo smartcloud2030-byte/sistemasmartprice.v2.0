@@ -642,7 +642,39 @@ const variantesGtin = (g: string) => {
 };
 
 /** Busca de imagens no Google (mesmo CSE do Encarte). null = sem chave/erro; `limite` = cota do dia acabou. */
+// Google Imagens pela SerpAPI (a Custom Search do Google fechou pra este
+// projeto — 403 — e desliga de vez em 01/01/2027). Plano grátis: 250/mês.
+async function serpImagens(q: string, num: number): Promise<{ itens: { titulo: string; url: string; site: string }[] } | { limite: true } | null> {
+  const key = process.env.SERPAPI_KEY;
+  if (!key) return null;
+  try {
+    const url = new URL('https://serpapi.com/search.json');
+    url.searchParams.set('engine', 'google_images');
+    url.searchParams.set('q', q);
+    url.searchParams.set('gl', 'br');
+    url.searchParams.set('hl', 'pt-br');
+    url.searchParams.set('api_key', key);
+    const r = await fetch(url.toString(), { signal: AbortSignal.timeout(20000) });
+    const json: any = await r.json().catch(() => ({}));
+    if (r.status === 429 || /run out of searches|limit/i.test(String(json?.error || ''))) return { limite: true };
+    if (!r.ok || json?.error) return /hasn't returned any results/i.test(String(json?.error || '')) ? { itens: [] } : null;
+    return {
+      itens: (json.images_results || [])
+        .filter((it: any) => typeof it.original === 'string' && it.original.startsWith('https://'))
+        .slice(0, num)
+        .map((it: any) => ({
+          titulo: String(it.title || ''),
+          url: `/api/encarte/image-proxy?url=${encodeURIComponent(it.original)}`,
+          site: String(it.source || ''),
+        })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function googleImagens(q: string, num: number): Promise<{ itens: { titulo: string; url: string; site: string }[] } | { limite: true } | null> {
+  if (process.env.SERPAPI_KEY) return serpImagens(q, num);
   const key = process.env.GOOGLE_CSE_KEY;
   const cx = process.env.GOOGLE_CSE_ID;
   if (!key || !cx) return null;
@@ -724,7 +756,7 @@ router.get('/produtos/importar-codigo/:gtin', exigirAdmin, async (req: Request, 
   // Sem nome: procura o próprio número no Google (sites de farmácia/mercado
   // costumam pôr o código na página). Sem foto: procura pelo nome.
   if (!nome || fotos.length === 0) {
-    const g = await googleImagens(nome ? nome : gtin, 6);
+    const g = await googleImagens(gtin, 6);
     if (g && !('itens' in g)) googleLimite = true;
     if (g && 'itens' in g) {
       for (const it of g.itens) {
@@ -757,7 +789,7 @@ router.get('/produtos/importar-fotos', exigirAdmin, async (req: Request, res: Re
   if (!q) return res.status(400).json({ error: 'Informe o nome' });
   const g = await googleImagens(q, 8);
   if (!g) return res.status(502).json({ error: 'Busca de fotos indisponível' });
-  if (!('itens' in g)) return res.status(429).json({ error: 'Acabou a cota diária de buscas de foto do Google. Tente amanhã.' });
+  if (!('itens' in g)) return res.status(429).json({ error: 'Acabou a cota de buscas de foto do mês. Use Selecionar imagem ou tente no mês que vem.' });
   res.json({ fotos: g.itens.map((it) => ({ url: it.url, origem: it.site || 'Google' })) });
 });
 

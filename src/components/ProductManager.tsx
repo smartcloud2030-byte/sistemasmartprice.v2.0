@@ -329,8 +329,10 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
   };
 
   const buscarFotosWeb = async () => {
-    const q = (formData.name || '').trim();
-    if (!q) { toast.error('Preencha o nome do produto primeiro.'); return; }
+    // Pelo código de barras (igual colar o código no Google); sem código, pelo nome.
+    const codigo = (formData.barcode || '').replace(/\D/g, '');
+    const q = codigo.length >= 8 ? codigo : (formData.name || '').trim();
+    if (!q) { toast.error('Preencha o código de barras ou o nome primeiro.'); return; }
     setBuscandoFotos(true);
     try {
       const r = await fetch(`/api/produtos/importar-fotos?q=${encodeURIComponent(q)}`);
