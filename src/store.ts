@@ -7,6 +7,7 @@ import { isStoreOnline } from './lib/utils';
 import { patchTogglePago, type Despesa } from './lib/despesas';
 import type { LancamentoSaldo } from './lib/lancamentosSaldo';
 import { sairDaSessao } from './lib/sessaoCliente';
+import type { RamoProduto } from './lib/ramo';
 
 export type { Despesa };
 
@@ -71,6 +72,8 @@ export interface Product {
   category: string;
   barcode?: string | null;
   barcode2?: string | null;
+  // 'farmacia' | 'varejo' | 'ambos' — a loja só vê o ramo dela + ambos
+  ramo?: RamoProduto;
 }
 
 export interface Layout {
@@ -389,6 +392,8 @@ interface AppState {
     bandeira: string;
     allowedLayouts?: number[];
     hasProductManagementAccess?: boolean;
+    // Ramo da loja: só vê produto desse ramo + 'ambos' (sem valor = farmácia)
+    ramo?: 'farmacia' | 'varejo';
     // Encarte Online liberado pra loja (admin sempre tem)
     hasEncarteAccess?: boolean;
     // Lista PV: 'todos' os usuários do CNPJ ou só os de listaPVUsuarios
@@ -415,6 +420,8 @@ interface AppState {
     bandeira: string;
     allowedLayouts?: number[];
     hasProductManagementAccess?: boolean;
+    // Ramo da loja: só vê produto desse ramo + 'ambos' (sem valor = farmácia)
+    ramo?: 'farmacia' | 'varejo';
     // Encarte Online liberado pra loja (admin sempre tem)
     hasEncarteAccess?: boolean;
     // Lista PV: 'todos' os usuários do CNPJ ou só os de listaPVUsuarios
@@ -441,6 +448,7 @@ interface AppState {
   loadMonitoringThresholds: () => Promise<void>;
   saveMonitoringThresholds: (thresholds: { diskPercent: number; memPercent: number; offlineMinutes: number }) => Promise<void>;
   toggleProductManagementAccess: (cnpj: string) => void;
+  setStoreRamo: (cnpj: string, ramo: 'farmacia' | 'varejo') => void;
   toggleEncarteAccess: (cnpj: string) => void;
   setListaPVAcesso: (cnpj: string, acesso: 'nenhum' | 'todos' | 'usuarios', usuarios: string[]) => void;
   updateOnlineStatus: () => Promise<void>;
@@ -1679,6 +1687,7 @@ export const useStore = create<AppState>()(
         return { allowedStores: newAllowedStores };
       }),
       removeAllowedStore: (cnpj) => set((state) => { const nc = cnpj?.replace(/[^\d]/g, '') || ''; const newState = { allowedStores: state.allowedStores.filter(s => s.cnpj?.replace(/[^\d]/g, '') !== nc) }; setTimeout(() => get().saveUsersAndFlags(), 0); return newState; }),
+      setStoreRamo: (cnpj, ramo) => set((state) => { const nc = cnpj?.replace(/[^\d]/g, '') || ''; const newAllowedStores = state.allowedStores.map(s => s.cnpj?.replace(/[^\d]/g, '') === nc ? { ...s, ramo } : s); setTimeout(() => get().saveUsersAndFlags(), 0); return { allowedStores: newAllowedStores }; }),
       toggleProductManagementAccess: (cnpj) => set((state) => { const nc = cnpj?.replace(/[^\d]/g, '') || ''; const newAllowedStores = state.allowedStores.map(s => s.cnpj?.replace(/[^\d]/g, '') === nc ? { ...s, hasProductManagementAccess: !s.hasProductManagementAccess } : s); setTimeout(() => get().saveUsersAndFlags(), 0); return { allowedStores: newAllowedStores }; }),
       setListaPVAcesso: (cnpj, acesso, usuarios) => set((state) => {
         const nc = cnpj?.replace(/[^\d]/g, '') || '';

@@ -49,6 +49,12 @@ async function ensureChatSchema() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_support_messages_conv_created ON support_messages(conversation_id, created_at);`);
 }
 
+// Ramo do produto (farmácia/varejo/ambos). O catálogo antigo vira farmácia.
+async function ensureProductsRamo() {
+  await pool.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS ramo TEXT NOT NULL DEFAULT 'farmacia';`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_products_ramo ON products(ramo);`);
+}
+
 const conversationIdCache = new Map<string, string>();
 
 async function findOrCreateConversation(cnpj: string, username?: string, bandeira?: string) {
@@ -156,6 +162,7 @@ async function startServer() {
   app.use('/api', apiRouter);
 
   await ensureChatSchema().catch(err => console.error('Erro ao preparar schema do chat:', err));
+  await ensureProductsRamo().catch(err => console.error('Erro ao preparar ramo dos produtos:', err));
   await ensureNotaFiscalSchema().catch(err => console.error('Erro ao preparar schema de notas fiscais:', err));
   iniciarAgendadorDeNotas();
   await ensureDominiosSchema().catch(err => console.error('Erro ao preparar schema de domínios:', err));

@@ -8,7 +8,7 @@ import { useSupportSocket } from '../hooks/useSupportSocket';
 
 export default function UserManagement() {
   const {
-    allowedStores, addAllowedStore, removeAllowedStore, flags, addFlag, removeFlag, updateFlag, saveUsersAndFlags, layouts, toggleProductManagementAccess, toggleEncarteAccess, toggleSuspension, togglePaymentBlock, generateMonitoringToken, loadUsersAndFlags, userGroups, addUserGroup, removeUserGroup, updateUserGroup, setUserGroup, localizacoes, addLocalizacao, removeLocalizacao, isChatEnabled, setIsChatEnabled,
+    allowedStores, addAllowedStore, removeAllowedStore, flags, addFlag, removeFlag, updateFlag, saveUsersAndFlags, layouts, toggleProductManagementAccess, setStoreRamo, toggleEncarteAccess, toggleSuspension, togglePaymentBlock, generateMonitoringToken, loadUsersAndFlags, userGroups, addUserGroup, removeUserGroup, updateUserGroup, setUserGroup, localizacoes, addLocalizacao, removeLocalizacao, isChatEnabled, setIsChatEnabled,
     maxConcurrentStores, setMaxConcurrentStores, cnpjUserLimits, setCnpjUserLimit, clearAccessHistory,
     userManagementTab: activeTab, setUserManagementTab: setActiveTab,
     userManagementSuspendedFilter, setUserManagementSuspendedFilter,
@@ -946,6 +946,30 @@ export default function UserManagement() {
                       </div>
 
                       <div className="space-y-4">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <Store className="w-4 h-4 text-blue-600" />
+                            <h4 className="text-[10px] font-black uppercase tracking-widest text-black dark:text-white opacity-60">Ramo da loja</h4>
+                          </div>
+                          <div className="flex border border-zinc-300 dark:border-zinc-700 rounded-lg overflow-hidden">
+                            {(['farmacia', 'varejo'] as const).map((r, i) => (
+                              <button
+                                key={r}
+                                onClick={() => setStoreRamo(store.cnpj, r)}
+                                className={cn(
+                                  "px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition-colors",
+                                  i > 0 && "border-l border-zinc-300 dark:border-zinc-700",
+                                  (store.ramo || 'farmacia') === r
+                                    ? "bg-blue-600 text-white"
+                                    : "bg-white dark:bg-zinc-900 text-zinc-400"
+                                )}
+                              >
+                                {r === 'farmacia' ? 'Farmácia' : 'Varejo'}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             <Database className="w-4 h-4 text-blue-600" />

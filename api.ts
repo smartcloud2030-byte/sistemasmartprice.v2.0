@@ -15,6 +15,7 @@ import {
 import {
   acharLoja, exigirPermissao, exigirSessaoValida, invalidarCacheLojas, soDigitos, validarEntradaDaLoja, type LojaCadastro,
 } from './src/lib/acessoLojas';
+import { normalizarRamoProduto, ramoDaLoja, type RamoProduto } from './src/lib/ramo';
 import type { Server } from 'socket.io';
 import { minioClient, BUCKET } from './src/gallery';
 import { getBrazilDateString } from './src/lib/cosmosUsage';
@@ -261,11 +262,27 @@ async function autorizarGravacaoSettings(req: Request, res: Response, next: Next
 // ═══════════════════════════════════════════
 
 // Listar produtos
+// Loja só vê o ramo dela (farmácia ou varejo) + os produtos 'ambos'.
+// Admin vê tudo; pode filtrar com ?ramo=.
+function filtroRamo(req: Request, params: any[]): string {
+  if (req.sessao?.papel === 'loja') {
+    params.push(ramoDaLoja((req as any).loja));
+    return ` AND COALESCE(ramo, 'farmacia') IN ($${params.length}, 'ambos')`;
+  }
+  const pedido = normalizarRamoProduto(req.query.ramo);
+  if (pedido) {
+    params.push(pedido);
+    return ` AND COALESCE(ramo, 'farmacia') = $${params.length}`;
+  }
+  return '';
+}
+
 router.get('/products', exigirSessaoValida(), async (req: Request, res: Response) => {
   try {
     const { search, category, limit = 1000, offset = 0 } = req.query;
     let query = 'SELECT * FROM products WHERE 1=1';
     const params: any[] = [];
+    query += filtroRamo(req, params);
 
     if (search && typeof search === 'string') {
       const terms = search.trim().split(/\s+/);
@@ -298,9 +315,10 @@ router.get('/products', exigirSessaoValida(), async (req: Request, res: Response
 });
 
 // Contar produtos
-router.get('/products/count', exigirSessaoValida(), async (_req: Request, res: Response) => {
+router.get('/products/count', exigirSessaoValida(), async (req: Request, res: Response) => {
   try {
-    const result = await pool.query('SELECT COUNT(*) FROM products');
+    const params: any[] = [];
+    const result = await pool.query('SELECT COUNT(*) FROM products WHERE 1=1' + filtroRamo(req, params), params);
     res.json({ count: parseInt(result.rows[0].count) });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -834,7 +852,8 @@ router.get('/encarte/image-proxy', exigirSessaoValida(), async (req: Request, re
 // Buscar produto por ID
 router.get('/products/:id', exigirSessaoValida(), async (req: Request, res: Response) => {
   try {
-    const result = await pool.query('SELECT * FROM products WHERE id = $1', [req.params.id]);
+    const params: any[] = [req.params.id];
+    const result = await pool.query('SELECT * FROM products WHERE id = $1' + filtroRamo(req, params), params);
     if (result.rows.length === 0) return res.status(404).json({ error: 'Produto não encontrado' });
     res.json({ value: result.rows[0].value });
   } catch (err: any) {
@@ -842,16 +861,22 @@ router.get('/products/:id', exigirSessaoValida(), async (req: Request, res: Resp
   }
 });
 
+// Ramo de um produto novo: o escolhido na tela; sem escolha, o da loja
+// (admin sem escolha = farmácia, como todo o catálogo antigo).
+function ramoPadrao(req: Request, pedido: unknown): RamoProduto {
+  return normalizarRamoProduto(pedido) ?? (req.sessao?.papel === 'loja' ? ramoDaLoja((req as any).loja) : 'farmacia');
+}
+
 // Criar produto
 router.post('/products', exigirSessaoValida(), exigirPermissao('hasProductManagementAccess'), async (req: Request, res: Response) => {
   try {
-    const { name, description, price, image, thumb_image, category, subtitle, barcode, barcode2 } = req.body;
+    const { name, description, price, image, thumb_image, category, subtitle, barcode, barcode2, ramo } = req.body;
     if (!name) return res.status(400).json({ error: 'Nome obrigatório' });
 
     const result = await pool.query(
-      `INSERT INTO products (name, description, subtitle, price, image, thumb_image, category, barcode, barcode2, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW()) RETURNING *`,
-      [name, description || '', subtitle || '', price || 'R$ 0,00', image || null, thumb_image || null, category || '', barcode || null, barcode2 || null]
+      `INSERT INTO products (name, description, subtitle, price, image, thumb_image, category, barcode, barcode2, ramo, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW()) RETURNING *`,
+      [name, description || '', subtitle || '', price || 'R$ 0,00', image || null, thumb_image || null, category || '', barcode || null, barcode2 || null, ramoPadrao(req, ramo)]
     );
     res.status(201).json({ data: result.rows[0] });
   } catch (err: any) {
@@ -871,9 +896,9 @@ router.post('/products/bulk', exigirSessaoValida(), exigirPermissao('hasProductM
       const inserted = [];
       for (const p of products) {
         const result = await client.query(
-          `INSERT INTO products (name, description, subtitle, price, image, thumb_image, category, barcode, barcode2, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW()) RETURNING *`,
-          [p.name || 'Sem nome', p.description || '', p.subtitle || '', p.price || 'R$ 0,00', p.image || null, p.thumb_image || null, p.category || '', p.barcode || null, p.barcode2 || null]
+          `INSERT INTO products (name, description, subtitle, price, image, thumb_image, category, barcode, barcode2, ramo, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW()) RETURNING *`,
+          [p.name || 'Sem nome', p.description || '', p.subtitle || '', p.price || 'R$ 0,00', p.image || null, p.thumb_image || null, p.category || '', p.barcode || null, p.barcode2 || null, ramoPadrao(req, p.ramo)]
         );
         inserted.push(result.rows[0]);
       }
@@ -906,9 +931,9 @@ router.put('/products/bulk', exigirSessaoValida(), exigirPermissao('hasProductMa
       for (const p of updates) {
         if (p.id === undefined || p.id === null) continue;
         const result = await client.query(
-          `UPDATE products SET name=$1, description=$2, price=$3, category=$4, barcode=$5, barcode2=$6
+          `UPDATE products SET name=$1, description=$2, price=$3, category=$4, barcode=$5, barcode2=$6, ramo=COALESCE($8, ramo)
            WHERE id=$7`,
-          [p.name || '', p.description || '', p.price || 'R$ 0,00', p.category || '', p.barcode || null, p.barcode2 || null, p.id]
+          [p.name || '', p.description || '', p.price || 'R$ 0,00', p.category || '', p.barcode || null, p.barcode2 || null, p.id, normalizarRamoProduto(p.ramo)]
         );
         if (result.rowCount && result.rowCount > 0) updatedCount++;
         else skippedIds.push(p.id);
@@ -929,11 +954,12 @@ router.put('/products/bulk', exigirSessaoValida(), exigirPermissao('hasProductMa
 // Atualizar produto
 router.put('/products/:id', exigirSessaoValida(), exigirPermissao('hasProductManagementAccess'), async (req: Request, res: Response) => {
   try {
-    const { name, description, subtitle, price, image, thumb_image, category, barcode, barcode2 } = req.body;
+    const { name, description, subtitle, price, image, thumb_image, category, barcode, barcode2, ramo } = req.body;
+    // Sem ramo no corpo (tela antiga) mantém o que já estava.
     const result = await pool.query(
-      `UPDATE products SET name=$1, description=$2, subtitle=$3, price=$4, image=$5, thumb_image=$6, category=$7, barcode=$8, barcode2=$9
+      `UPDATE products SET name=$1, description=$2, subtitle=$3, price=$4, image=$5, thumb_image=$6, category=$7, barcode=$8, barcode2=$9, ramo=COALESCE($11, ramo)
        WHERE id=$10 RETURNING *`,
-      [name, description || '', subtitle || '', price || 'R$ 0,00', image || null, thumb_image || null, category || '', barcode || null, barcode2 || null, req.params.id]
+      [name, description || '', subtitle || '', price || 'R$ 0,00', image || null, thumb_image || null, category || '', barcode || null, barcode2 || null, req.params.id, normalizarRamoProduto(ramo)]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Produto não encontrado' });
     res.json({ value: result.rows[0].value });
