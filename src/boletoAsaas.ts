@@ -112,8 +112,6 @@ export async function gerarBoletos(opts: {
   ref: string;
   cobrancas: { pagadorNome: string; itens: ItemCobrado[] }[];
   vencimento: string;
-  /** Mês de referência da mensalidade (o mês usado), "AAAA-MM". */
-  competencia: string;
   nomeLote?: string;
   email?: string;
 }): Promise<BoletoAsaas[]> {
@@ -125,7 +123,7 @@ export async function gerarBoletos(opts: {
     const cnpj = itens[0].cnpj;
     const valor = Math.round(itens.reduce((s, i) => s + i.valor, 0) * 100) / 100;
     const descricao = [
-      `Sistema SmartPrice — mensalidade referente a ${mesPorExtenso(opts.competencia)}`,
+      'Sistema SmartPrice — mensalidade',
       opts.nomeLote || '',
       itens.length > 1 ? `${itens.length} lojas` : '',
     ].filter(Boolean).join(' — ').slice(0, 500);

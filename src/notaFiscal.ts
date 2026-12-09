@@ -820,12 +820,11 @@ async function cobrarAgendamento(ag: any, competencia: string) {
       ref: `nfse_lote:${lote.id}`,
       cobrancas,
       vencimento: vencimentoNoDia(Number(ag.boleto_dia_venc) || 10),
-      competencia: mesAnterior(competencia),
       nomeLote: ag.nome,
       email: ag.email_cliente,
     });
     const { anexos, html } = await anexosEHtmlDosBoletos(boletos);
-    // Cobra em dezembro a mensalidade de novembro (mês já usado).
+    // Só no assunto: cobra em dezembro a mensalidade de novembro (mês já usado).
     const referencia = mesPorExtenso(mesAnterior(competencia));
     const um = boletos.length === 1;
     await transporteGmail().sendMail({
@@ -834,7 +833,7 @@ async function cobrarAgendamento(ag: any, competencia: string) {
       subject: `${um ? 'Boleto' : 'Boletos'} do sistema SmartPrice — mensalidade de ${referencia}`,
       html: `
         <p>Olá!</p>
-        <p>${um ? 'Segue o boleto referente' : `Seguem os ${boletos.length} boletos referentes`} à mensalidade do sistema <b>SmartPrice</b> do mês de <b>${referencia}</b> (PDF em anexo):</p>
+        <p>${um ? 'Segue o boleto referente' : `Seguem os ${boletos.length} boletos referentes`} à mensalidade do sistema <b>SmartPrice</b> (PDF em anexo):</p>
         ${html}
         <p>Se preferir, é só clicar em "pagar online" pra pagar por boleto ou Pix.</p>
         <p>Assim que o pagamento for confirmado, a nota fiscal será enviada para este e-mail.</p>
