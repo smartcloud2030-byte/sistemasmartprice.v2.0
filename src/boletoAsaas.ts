@@ -95,6 +95,13 @@ async function clienteAsaas(cnpj: string, nome: string, email?: string): Promise
 
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 /** "2026-12" → "dezembro/2026" (mês de referência da mensalidade). */
+/** "2026-12" → "2026-11": a mensalidade cobrada num mês é do mês anterior (uso já feito). */
+export function mesAnterior(competencia: string): string {
+  let a = Number(competencia.slice(0, 4));
+  let m = Number(competencia.slice(5, 7)) - 1;
+  if (m < 1) { m = 12; a -= 1; }
+  return `${a}-${String(m).padStart(2, '0')}`;
+}
 export const mesPorExtenso = (competencia: string) => `${MESES[Number(competencia.slice(5, 7)) - 1] || competencia.slice(5, 7)}/${competencia.slice(0, 4)}`;
 
 /**
@@ -105,7 +112,7 @@ export async function gerarBoletos(opts: {
   ref: string;
   cobrancas: { pagadorNome: string; itens: ItemCobrado[] }[];
   vencimento: string;
-  /** Mês de referência da mensalidade, "AAAA-MM". */
+  /** Mês de referência da mensalidade (o mês usado), "AAAA-MM". */
   competencia: string;
   nomeLote?: string;
   email?: string;

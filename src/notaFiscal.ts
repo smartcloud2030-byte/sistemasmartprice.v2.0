@@ -123,7 +123,7 @@ import { exigirAdmin, conferirSenha } from './lib/sessao';
 import { montarComprovanteNotaFiscalPdf, nomeArquivoComprovante, ComprovanteNotaFiscalInput, formatCnpj } from './lib/notaFiscalPdf';
 import { gerarDanfsePdf } from './lib/danfse';
 import { parseCnpjResponseEstruturado, CnpjDataEstruturado, corrigirCepTomador } from './lib/cnpjLookup';
-import { mesPorExtenso, ensureBoletoSchema, gerarBoletos, boletosDosRefs, anexosEHtmlDosBoletos, vencimentoNoDia, cancelarBoleto, marcarNotasDoBoleto, asaasConfigurado, BoletoAsaas, ItemCobrado } from './boletoAsaas';
+import { mesPorExtenso, mesAnterior, ensureBoletoSchema, gerarBoletos, boletosDosRefs, anexosEHtmlDosBoletos, vencimentoNoDia, cancelarBoleto, marcarNotasDoBoleto, asaasConfigurado, BoletoAsaas, ItemCobrado } from './boletoAsaas';
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'postgres',
@@ -820,12 +820,13 @@ async function cobrarAgendamento(ag: any, competencia: string) {
       ref: `nfse_lote:${lote.id}`,
       cobrancas,
       vencimento: vencimentoNoDia(Number(ag.boleto_dia_venc) || 10),
-      competencia,
+      competencia: mesAnterior(competencia),
       nomeLote: ag.nome,
       email: ag.email_cliente,
     });
     const { anexos, html } = await anexosEHtmlDosBoletos(boletos);
-    const referencia = mesPorExtenso(competencia);
+    // Cobra em dezembro a mensalidade de novembro (mês já usado).
+    const referencia = mesPorExtenso(mesAnterior(competencia));
     const um = boletos.length === 1;
     await transporteGmail().sendMail({
       from: `SmartPrice <${process.env.GMAIL_USER}>`,
