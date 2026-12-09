@@ -824,15 +824,19 @@ async function cobrarAgendamento(ag: any, competencia: string) {
       email: ag.email_cliente,
     });
     const { anexos, html } = await anexosEHtmlDosBoletos(boletos);
+    const um = boletos.length === 1;
     await transporteGmail().sendMail({
-      from: `SMART HELP <${process.env.GMAIL_USER}>`,
+      from: `SmartPrice <${process.env.GMAIL_USER}>`,
       to: ag.email_cliente,
-      subject: `Boleto SmartPrice — mensalidade ${mesAnoComp(competencia)}${boletos.length > 1 ? ` (${boletos.length} boletos)` : ''}`,
+      subject: `${um ? 'Boleto' : 'Boletos'} do sistema SmartPrice — mensalidade ${mesAnoComp(competencia)}`,
       html: `
-        <p>Olá! Segue ${boletos.length === 1 ? 'o boleto' : 'os boletos'} da mensalidade do SmartPrice de ${mesAnoComp(competencia)} (PDF em anexo):</p>
+        <p>Olá!</p>
+        <p>${um ? 'Segue o boleto referente' : `Seguem os ${boletos.length} boletos referentes`} à mensalidade do sistema <b>SmartPrice</b> de ${mesAnoComp(competencia)} (PDF em anexo):</p>
         ${html}
-        <p>A nota fiscal será enviada para este e-mail assim que o pagamento for confirmado.</p>
-        <p>SMART HELP</p>
+        <p>Se preferir, é só clicar em "pagar online" pra pagar por boleto ou Pix.</p>
+        <p>Assim que o pagamento for confirmado, a nota fiscal será enviada para este e-mail.</p>
+        <p>Qualquer dúvida, é só responder esta mensagem.</p>
+        <p>Equipe SmartPrice</p>
       `,
       attachments: anexos,
     });
