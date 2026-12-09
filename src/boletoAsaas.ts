@@ -93,7 +93,9 @@ async function clienteAsaas(cnpj: string, nome: string, email?: string): Promise
   return novo.id;
 }
 
-const mesAnoDe = (data: string) => `${data.slice(5, 7)}/${data.slice(0, 4)}`;
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+/** "2026-12" → "dezembro/2026" (mês de referência da mensalidade). */
+export const mesPorExtenso = (competencia: string) => `${MESES[Number(competencia.slice(5, 7)) - 1] || competencia.slice(5, 7)}/${competencia.slice(0, 4)}`;
 
 /**
  * Gera um boleto por cobrança (pagador = 1º CNPJ dos itens) e grava em
@@ -103,6 +105,8 @@ export async function gerarBoletos(opts: {
   ref: string;
   cobrancas: { pagadorNome: string; itens: ItemCobrado[] }[];
   vencimento: string;
+  /** Mês de referência da mensalidade, "AAAA-MM". */
+  competencia: string;
   nomeLote?: string;
   email?: string;
 }): Promise<BoletoAsaas[]> {
@@ -114,7 +118,7 @@ export async function gerarBoletos(opts: {
     const cnpj = itens[0].cnpj;
     const valor = Math.round(itens.reduce((s, i) => s + i.valor, 0) * 100) / 100;
     const descricao = [
-      `SmartPrice — mensalidade ${mesAnoDe(opts.vencimento)}`,
+      `Sistema SmartPrice — mensalidade referente a ${mesPorExtenso(opts.competencia)}`,
       opts.nomeLote || '',
       itens.length > 1 ? `${itens.length} lojas` : '',
     ].filter(Boolean).join(' — ').slice(0, 500);

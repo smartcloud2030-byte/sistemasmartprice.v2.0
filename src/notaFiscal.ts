@@ -123,7 +123,7 @@ import { exigirAdmin, conferirSenha } from './lib/sessao';
 import { montarComprovanteNotaFiscalPdf, nomeArquivoComprovante, ComprovanteNotaFiscalInput, formatCnpj } from './lib/notaFiscalPdf';
 import { gerarDanfsePdf } from './lib/danfse';
 import { parseCnpjResponseEstruturado, CnpjDataEstruturado, corrigirCepTomador } from './lib/cnpjLookup';
-import { ensureBoletoSchema, gerarBoletos, boletosDosRefs, anexosEHtmlDosBoletos, vencimentoNoDia, cancelarBoleto, marcarNotasDoBoleto, asaasConfigurado, BoletoAsaas, ItemCobrado } from './boletoAsaas';
+import { mesPorExtenso, ensureBoletoSchema, gerarBoletos, boletosDosRefs, anexosEHtmlDosBoletos, vencimentoNoDia, cancelarBoleto, marcarNotasDoBoleto, asaasConfigurado, BoletoAsaas, ItemCobrado } from './boletoAsaas';
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'postgres',
@@ -820,18 +820,20 @@ async function cobrarAgendamento(ag: any, competencia: string) {
       ref: `nfse_lote:${lote.id}`,
       cobrancas,
       vencimento: vencimentoNoDia(Number(ag.boleto_dia_venc) || 10),
+      competencia,
       nomeLote: ag.nome,
       email: ag.email_cliente,
     });
     const { anexos, html } = await anexosEHtmlDosBoletos(boletos);
+    const referencia = mesPorExtenso(competencia);
     const um = boletos.length === 1;
     await transporteGmail().sendMail({
       from: `SmartPrice <${process.env.GMAIL_USER}>`,
       to: ag.email_cliente,
-      subject: `${um ? 'Boleto' : 'Boletos'} do sistema SmartPrice — mensalidade ${mesAnoComp(competencia)}`,
+      subject: `${um ? 'Boleto' : 'Boletos'} do sistema SmartPrice — mensalidade de ${referencia}`,
       html: `
         <p>Olá!</p>
-        <p>${um ? 'Segue o boleto referente' : `Seguem os ${boletos.length} boletos referentes`} à mensalidade do sistema <b>SmartPrice</b> de ${mesAnoComp(competencia)} (PDF em anexo):</p>
+        <p>${um ? 'Segue o boleto referente' : `Seguem os ${boletos.length} boletos referentes`} à mensalidade do sistema <b>SmartPrice</b> do mês de <b>${referencia}</b> (PDF em anexo):</p>
         ${html}
         <p>Se preferir, é só clicar em "pagar online" pra pagar por boleto ou Pix.</p>
         <p>Assim que o pagamento for confirmado, a nota fiscal será enviada para este e-mail.</p>
