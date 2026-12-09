@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarClock, Download, Send, Loader2, Pause, Play, Trash2, AlertTriangle } from 'lucide-react';
+import { CalendarClock, Download, Send, Loader2, Pause, Play, Trash2, AlertTriangle, Receipt, ExternalLink, RotateCcw, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../lib/utils';
 import { formatCnpj } from '../lib/notaFiscalPdf';
@@ -14,17 +14,46 @@ interface Agendamento {
   email_cliente: string;
   ativo: boolean;
   ultima_competencia: string | null;
+  boleto?: boolean;
+  boleto_dia_venc?: number | null;
+  boleto_modo?: 'total' | 'por_cnpj';
+}
+
+interface BoletoDoLote {
+  id: number;
+  nome: string | null;
+  valor: number;
+  vencimento: string;
+  status: 'pendente' | 'pago' | 'vencido' | 'cancelado';
+  notasStatus: 'emitindo' | 'enviada' | 'erro' | null;
+  invoiceUrl: string | null;
+  pagoEm: string | null;
 }
 
 interface Lote {
   id: number;
   nome: string;
   competencia: string;
-  status: 'conferir' | 'enviado' | 'falhou';
+  status: 'conferir' | 'enviado' | 'falhou' | 'aguardando_pagamento';
   email_cliente: string;
   enviado_em: string | null;
   falhas: { cnpj: string; erro: string }[];
   notas: { id: number; numero_nota: string; cnpj_tomador: string; nome_tomador: string; valor: string }[];
+  boletos?: BoletoDoLote[];
+}
+
+const dataBr = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+
+function situacaoBoleto(b: BoletoDoLote): { texto: string; cor: string } {
+  if (b.status === 'pago') {
+    const quando = b.pagoEm ? ` em ${new Date(b.pagoEm).toLocaleDateString('pt-BR')}` : '';
+    if (b.notasStatus === 'enviada') return { texto: `Pago${quando} · nota enviada`, cor: 'text-emerald-600' };
+    if (b.notasStatus === 'erro') return { texto: `Pago${quando} · nota NÃO saiu`, cor: 'text-red-600' };
+    return { texto: `Pago${quando} · emitindo a nota…`, cor: 'text-emerald-600' };
+  }
+  if (b.status === 'vencido') return { texto: 'Vencido, não pago', cor: 'text-red-600' };
+  if (b.status === 'cancelado') return { texto: 'Cancelado', cor: 'text-zinc-400' };
+  return { texto: 'Aguardando pagamento', cor: 'text-amber-600' };
 }
 
 const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -68,16 +97,28 @@ export default function NotaFiscalAgendamentos({ onMudou }: { onMudou: () => voi
     acao(`ag-${ag.id}`, () => fetch(`/api/notafiscal/agendamentos/${ag.id}`, { method: 'PATCH', headers: AUTH_HEADERS, body: JSON.stringify({ ativo: !ag.ativo }) }),
       ag.ativo ? 'Agendamento pausado.' : 'Agendamento reativado.');
 
+  const cancelarBoleto = (b: BoletoDoLote) => {
+    if (!window.confirm(`Cancelar o boleto de ${moeda(b.valor)} no Asaas? O cliente não vai mais conseguir pagar esse.`)) return;
+    acao(`bol-${b.id}`, () => fetch(`/api/notafiscal/boletos/${b.id}/cancelar`, { method: 'POST', headers: AUTH_HEADERS, body: '{}' }), 'Boleto cancelado.');
+  };
+
+  const reemitirNota = (b: BoletoDoLote) =>
+    acao(`bol-${b.id}`, () => fetch(`/api/notafiscal/boletos/${b.id}/emitir-nota`, { method: 'POST', headers: AUTH_HEADERS, body: '{}' }),
+      'Emitindo a nota de novo — você recebe o aviso por e-mail.');
+
   const remover = (ag: Agendamento) =>
     acao(`ag-${ag.id}`, () => fetch(`/api/notafiscal/agendamentos/${ag.id}`, { method: 'DELETE', headers: AUTH_HEADERS }),
       'Agendamento removido.');
 
   const paraConferir = lotes.filter((l) => l.status === 'conferir');
-  const recentes = lotes.filter((l) => l.status !== 'conferir').slice(0, 5);
+  const aguardando = lotes.filter((l) => l.status === 'aguardando_pagamento');
+  const recentes = lotes.filter((l) => l.status !== 'conferir' && l.status !== 'aguardando_pagamento').slice(0, 5);
   if (agendamentos.length === 0 && lotes.length === 0) return null;
 
   const linhaLote = (lote: Lote) => {
-    const total = lote.notas.reduce((s, n) => s + Number(n.valor), 0);
+    const total = lote.notas.length
+      ? lote.notas.reduce((s, n) => s + Number(n.valor), 0)
+      : (lote.boletos || []).filter((b) => b.status !== 'cancelado').reduce((s, b) => s + b.valor, 0);
     return (
       <div key={lote.id} className="p-3 bg-zinc-50 dark:bg-zinc-800/50 rounded-xl space-y-2">
         <div className="flex items-start justify-between gap-3">
@@ -110,10 +151,39 @@ export default function NotaFiscalAgendamentos({ onMudou }: { onMudou: () => voi
             </div>
           )}
         </div>
+        {(lote.boletos || []).filter((b) => b.status !== 'cancelado' || lote.status === 'aguardando_pagamento').map((b) => {
+          const sit = situacaoBoleto(b);
+          return (
+            <div key={b.id} className="flex items-center justify-between gap-3 border-t border-zinc-200 dark:border-zinc-700 pt-2">
+              <div className="flex items-center gap-2 min-w-0 text-[11px]">
+                <Receipt className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
+                <span className="text-black dark:text-white truncate">Boleto {moeda(b.valor)} · vence {dataBr(b.vencimento)}{b.nome ? ` · ${b.nome}` : ''}</span>
+                <span className={cn('font-bold flex-shrink-0', sit.cor)}>{sit.texto}</span>
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                {b.invoiceUrl && b.status !== 'cancelado' && (
+                  <button onClick={() => window.open(b.invoiceUrl!, '_blank')} title="Abrir o boleto" className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-emerald-500/50 transition-colors">
+                    <ExternalLink className="w-3.5 h-3.5 text-zinc-500" />
+                  </button>
+                )}
+                {b.status === 'pago' && b.notasStatus === 'erro' && (
+                  <button onClick={() => reemitirNota(b)} disabled={ocupado === `bol-${b.id}`} title="Emitir a nota de novo" className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-600 text-emerald-600 text-[10px] font-black uppercase tracking-widest disabled:opacity-50">
+                    {ocupado === `bol-${b.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />} Emitir nota
+                  </button>
+                )}
+                {(b.status === 'pendente' || b.status === 'vencido') && (
+                  <button onClick={() => cancelarBoleto(b)} disabled={ocupado === `bol-${b.id}`} title="Cancelar o boleto no Asaas" className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-red-500/50 transition-colors disabled:opacity-50">
+                    <XCircle className="w-3.5 h-3.5 text-zinc-500" />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
         {lote.falhas.length > 0 && (
           <div className="flex items-start gap-2 text-[11px] text-red-600">
             <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
-            <span>Não saíram: {lote.falhas.map((f) => `${formatCnpj(f.cnpj)} (${f.erro})`).join('; ')}</span>
+            <span>Não saíram: {lote.falhas.map((f) => `${/^\d{14}$/.test(f.cnpj) ? formatCnpj(f.cnpj) : f.cnpj} (${f.erro})`).join('; ')}</span>
           </div>
         )}
       </div>
@@ -134,6 +204,13 @@ export default function NotaFiscalAgendamentos({ onMudou }: { onMudou: () => voi
         </div>
       )}
 
+      {aguardando.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-amber-600">Boletos aguardando pagamento ({aguardando.length})</p>
+          {aguardando.map(linhaLote)}
+        </div>
+      )}
+
       {agendamentos.length > 0 && (
         <div className="space-y-2">
           {agendamentos.map((ag) => {
@@ -142,7 +219,7 @@ export default function NotaFiscalAgendamentos({ onMudou }: { onMudou: () => voi
               <div key={ag.id} className="flex items-center justify-between gap-3 p-3 bg-zinc-50 dark:bg-zinc-800/50 rounded-xl">
                 <div className="min-w-0">
                   <p className={cn('text-sm font-bold truncate', ag.ativo ? 'text-black dark:text-white' : 'text-zinc-400')}>
-                    {ag.nome} · todo dia {ag.dia} às 10h{!ag.ativo && ' (pausado)'}
+                    {ag.nome} · todo dia {ag.dia} às 10h{ag.boleto && ` · boleto vence dia ${ag.boleto_dia_venc}`}{!ag.ativo && ' (pausado)'}
                   </p>
                   <p className="text-[11px] text-zinc-400 truncate">
                     {ag.itens.length} nota{ag.itens.length === 1 ? '' : 's'} · {moeda(total)} · {ag.email_cliente}

@@ -34,7 +34,7 @@ interface CnaeOpcao { codigo: string; descricao: string }
 // A chave identifica o lote salvo e o agendamento ("grupo:<id>" / "bandeira:<nome>").
 interface AlvoLote { chave: string; nome: string; cnpjs: string[] }
 
-interface Agendamento { id: number; chave: string; dia: number; ativo: boolean }
+interface Agendamento { id: number; chave: string; dia: number; ativo: boolean; boleto?: boolean; boleto_dia_venc?: number | null; boleto_modo?: 'total' | 'por_cnpj' }
 
 interface ModeloLote {
   itens: { cnpj: string; valor: number }[];
@@ -92,6 +92,9 @@ export default function NotaFiscalLoteModal({ onClose, onEmitted }: Props) {
   const [diaAgendamento, setDiaAgendamento] = useState('5');
   const [agendando, setAgendando] = useState(false);
   const [querAgendar, setQuerAgendar] = useState(false);
+  const [comBoleto, setComBoleto] = useState(false);
+  const [boletoDiaVenc, setBoletoDiaVenc] = useState('10');
+  const [boletoModo, setBoletoModo] = useState<'total' | 'por_cnpj'>('total');
   const emailRef = useRef<HTMLInputElement>(null);
   const [itens, setItens] = useState<ItemLote[]>([]);
   const [valorPadrao, setValorPadrao] = useState('');
@@ -135,6 +138,9 @@ export default function NotaFiscalLoteModal({ onClose, onEmitted }: Props) {
   useEffect(() => {
     setQuerAgendar(false);
     if (agendamentoAtual) setDiaAgendamento(String(agendamentoAtual.dia));
+    setComBoleto(!!agendamentoAtual?.boleto);
+    setBoletoDiaVenc(String(agendamentoAtual?.boleto_dia_venc || 10));
+    setBoletoModo(agendamentoAtual?.boleto_modo === 'por_cnpj' ? 'por_cnpj' : 'total');
   }, [alvo?.chave]);
 
   // Escolher o grupo/bandeira marca todos os CNPJs dele; se já houve um lote
@@ -344,6 +350,7 @@ export default function NotaFiscalLoteModal({ onClose, onEmitted }: Props) {
           dia: Number(diaAgendamento),
           itens: selecionados.map((i) => ({ cnpj: i.cnpj, valor: Number(i.valor) })),
           descricao, servicoCodigo, cnae, email: email.trim(), adminPassword,
+          boleto: comBoleto, boletoDiaVenc: Number(boletoDiaVenc), boletoModo,
         }),
       });
       const data = await res.json();
@@ -351,7 +358,9 @@ export default function NotaFiscalLoteModal({ onClose, onEmitted }: Props) {
       salvarModelo();
       setAgendamentos((atual) => [...atual.filter((a) => a.chave !== data.chave), data]);
       onEmitted();
-      toast.success(`Agendado: todo dia ${data.dia} às 10h. Você confere antes de ir pro cliente.`);
+      toast.success(data.boleto
+        ? `Agendado: todo dia ${data.dia} às 10h sai o boleto (vence dia ${data.boleto_dia_venc}). A nota vai sozinha quando ele for pago.`
+        : `Agendado: todo dia ${data.dia} às 10h. Você confere antes de ir pro cliente.`);
     } catch (err: any) {
       setErroGeral(err.message || 'Erro ao agendar.');
     } finally {
@@ -523,11 +532,32 @@ export default function NotaFiscalLoteModal({ onClose, onEmitted }: Props) {
                     <span className="text-xs font-bold">Agendar pra emitir sozinho todo mês (opcional)</span>
                   </label>
                   {agendamentoAtual && !querAgendar && (
-                    <p className="text-[11px] text-zinc-400">Já agendado: todo dia {agendamentoAtual.dia} às 10h{agendamentoAtual.ativo ? '' : ' (pausado)'}.</p>
+                    <p className="text-[11px] text-zinc-400">Já agendado: todo dia {agendamentoAtual.dia} às 10h{agendamentoAtual.boleto ? `, com boleto (vence dia ${agendamentoAtual.boleto_dia_venc})` : ''}{agendamentoAtual.ativo ? '' : ' (pausado)'}.</p>
                   )}
                   {querAgendar && (<>
+                  <label className="flex items-start gap-2 text-black dark:text-white cursor-pointer select-none">
+                    <input type="checkbox" checked={comBoleto} onChange={(e) => setComBoleto(e.target.checked)} className="w-4 h-4 mt-0.5 accent-emerald-600" />
+                    <span className="text-xs">
+                      <b>Cobrar por boleto antes</b> — no dia escolhido sai o boleto (Asaas) pro e-mail do cliente. A nota fiscal é emitida e enviada sozinha quando o boleto for pago.
+                    </span>
+                  </label>
+                  {comBoleto && (
+                    <div className="flex flex-wrap gap-2">
+                      <select value={boletoDiaVenc} onChange={(e) => setBoletoDiaVenc(e.target.value)} className="px-3 py-2 rounded-xl text-sm border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-black dark:text-white">
+                        {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                          <option key={d} value={d}>Boleto vence dia {d}</option>
+                        ))}
+                      </select>
+                      <select value={boletoModo} onChange={(e) => setBoletoModo(e.target.value === 'por_cnpj' ? 'por_cnpj' : 'total')} className="px-3 py-2 rounded-xl text-sm border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-black dark:text-white">
+                        <option value="total">Um boleto com o total</option>
+                        <option value="por_cnpj">Um boleto por loja (CNPJ)</option>
+                      </select>
+                    </div>
+                  )}
                   <p className="text-[11px] text-zinc-400">
-                    No dia escolhido, às 10h, o sistema emite estas notas e te manda o ZIP pra conferir. Só vai pro cliente quando você clicar em "Enviar pro cliente" na aba Notas Fiscais.
+                    {comBoleto
+                      ? `Todo dia ${diaAgendamento}, às 10h, o boleto vai pro cliente (vence no dia ${boletoDiaVenc}; se já passou, no mês seguinte). Quando o Asaas avisar que foi pago, a nota de cada CNPJ é emitida e enviada pro mesmo e-mail — você recebe uma cópia do aviso.`
+                      : 'No dia escolhido, às 10h, o sistema emite estas notas e te manda o ZIP pra conferir. Só vai pro cliente quando você clicar em "Enviar pro cliente" na aba Notas Fiscais.'}
                     {agendamentoAtual && ` Já agendado: todo dia ${agendamentoAtual.dia}${agendamentoAtual.ativo ? '' : ' (pausado)'} — salvar de novo atualiza.`}
                   </p>
                   <div className="flex gap-2">
@@ -541,7 +571,7 @@ export default function NotaFiscalLoteModal({ onClose, onEmitted }: Props) {
                       disabled={agendando || selecionados.length === 0}
                       className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-emerald-600 text-emerald-600 text-xs font-black uppercase tracking-widest hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors disabled:opacity-50"
                     >
-                      {agendando ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />} {agendamentoAtual ? 'Atualizar agendamento' : 'Agendar todo mês às 10h'}
+                      {agendando ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />} {agendamentoAtual ? 'Atualizar agendamento' : comBoleto ? 'Agendar boleto todo mês' : 'Agendar todo mês às 10h'}
                     </button>
                   </div>
                   </>)}

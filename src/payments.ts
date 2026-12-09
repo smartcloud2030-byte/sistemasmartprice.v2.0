@@ -9,6 +9,9 @@ import { Pool } from 'pg';
 import type { Server } from 'socket.io';
 import { exigirAdmin, podeMexerNoCnpj } from './lib/sessao';
 import { exigirSessaoValida } from './lib/acessoLojas';
+import { atualizarStatusBoleto } from './boletoAsaas';
+import { aoPagarBoleto } from './notaFiscal';
+import { asaas } from './lib/asaas';
 
 const router = Router();
 
@@ -30,30 +33,7 @@ export function setPaymentsSocketServer(server: Server) {
 // Só admin logado (sessão em cookie) ou script da própria VPS — ver src/lib/sessao.ts.
 const apiAuth = exigirAdmin;
 
-// ── Cliente Asaas ──────────────────────────
-const ASAAS_ENV = process.env.ASAAS_ENV || 'sandbox';
-const ASAAS_BASE_URL = ASAAS_ENV === 'production'
-  ? 'https://api.asaas.com/v3'
-  : 'https://sandbox.asaas.com/api/v3';
-
-async function asaas(path: string, options: { method?: string; body?: any } = {}) {
-  const apiKey = process.env.ASAAS_API_KEY;
-  if (!apiKey) throw new Error('ASAAS_API_KEY não configurada');
-  const res = await fetch(`${ASAAS_BASE_URL}${path}`, {
-    method: options.method || 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      'access_token': apiKey,
-    },
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const msg = data?.errors?.[0]?.description || data?.message || `Asaas retornou ${res.status}`;
-    throw new Error(msg);
-  }
-  return data;
-}
+// ── Cliente Asaas: src/lib/asaas.ts ──
 
 // Próxima data de vencimento (YYYY-MM-DD) a partir de um dia do mês.
 function nextDueDateFromDay(dueDay: number): string {
@@ -198,6 +178,11 @@ router.post('/webhook/asaas', async (req: Request, res: Response) => {
 
   try {
     const { event, payment } = req.body || {};
+    // Boleto da mensalidade (SmartPrice → nota fiscal): ao pagar, emite e manda a nota.
+    if (payment?.id) {
+      const pago = await atualizarStatusBoleto(payment.id, event, payment).catch((e) => { console.error('[payments] boleto webhook:', e); return null; });
+      if (pago) setImmediate(() => { aoPagarBoleto(pago).catch((e) => console.error('[payments] nota do boleto pago:', e)); });
+    }
     if ((event === 'PAYMENT_CONFIRMED' || event === 'PAYMENT_RECEIVED') && payment?.customer) {
       const flags = await readUsersAndFlags();
       const stores: any[] = flags.allowedStores || [];

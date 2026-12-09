@@ -123,6 +123,7 @@ import { exigirAdmin, conferirSenha } from './lib/sessao';
 import { montarComprovanteNotaFiscalPdf, nomeArquivoComprovante, ComprovanteNotaFiscalInput, formatCnpj } from './lib/notaFiscalPdf';
 import { gerarDanfsePdf } from './lib/danfse';
 import { parseCnpjResponseEstruturado, CnpjDataEstruturado, corrigirCepTomador } from './lib/cnpjLookup';
+import { ensureBoletoSchema, gerarBoletos, boletosDosRefs, anexosEHtmlDosBoletos, vencimentoNoDia, cancelarBoleto, marcarNotasDoBoleto, asaasConfigurado, BoletoAsaas, ItemCobrado } from './boletoAsaas';
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'postgres',
@@ -183,7 +184,11 @@ export async function ensureNotaFiscalSchema() {
       enviado_em TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE nfse_agendamentos ADD COLUMN IF NOT EXISTS boleto BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE nfse_agendamentos ADD COLUMN IF NOT EXISTS boleto_dia_venc SMALLINT;
+    ALTER TABLE nfse_agendamentos ADD COLUMN IF NOT EXISTS boleto_modo VARCHAR(10) NOT NULL DEFAULT 'total';
   `);
+  await ensureBoletoSchema();
 }
 
 async function listarCnaes(): Promise<CnaeOpcao[]> {
@@ -743,11 +748,13 @@ async function buscarTomador(cnpj: string): Promise<{ dados: CnpjDataEstruturado
   return { dados: null, erro };
 }
 
-async function executarAgendamento(ag: any, competencia: string) {
+// Emite as notas de uma lista de CNPJs com os dados do agendamento. Usado no
+// dia agendado (sem boleto) e quando o boleto é pago (com boleto).
+async function emitirItensDoAgendamento(ag: any, itens: { cnpj: string; valor: number }[], competencia: string) {
   const idsAutorizados: number[] = [];
   const falhas: { cnpj: string; erro: string }[] = [];
 
-  for (const item of ag.itens as { cnpj: string; valor: number }[]) {
+  for (const item of itens) {
     const { dados, erro } = await buscarTomador(item.cnpj);
     if (!dados) {
       falhas.push({ cnpj: item.cnpj, erro: `Não consegui buscar os dados do CNPJ (${erro}).` });
@@ -775,6 +782,128 @@ async function executarAgendamento(ag: any, competencia: string) {
     if (nota?.status === 'autorizada') idsAutorizados.push(nota.id);
     else falhas.push({ cnpj: item.cnpj, erro: nota?.erro_detalhe || nota?.error || (nota?.status === 'transmitindo' ? 'Prefeitura ainda processando — confira no histórico.' : 'Erro ao emitir.') });
   }
+  return { idsAutorizados, falhas };
+}
+
+const listaDeFalhas = (falhas: { cnpj: string; erro: string }[]) => falhas.length
+  ? `<p><b style="color:#b00">${falhas.length} não saíram:</b></p><ul>${falhas.map((f) => `<li>${escapeHtml(/^\d{14}$/.test(f.cnpj) ? formatCnpj(f.cnpj) : f.cnpj)} — ${escapeHtml(f.erro)}</li>`).join('')}</ul>`
+  : '';
+
+async function avisarAdmin(assunto: string, html: string, anexos: any[] = []) {
+  if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) return;
+  try {
+    await transporteGmail().sendMail({ from: `SMART HELP <${process.env.GMAIL_USER}>`, to: process.env.GMAIL_USER, subject: assunto, html, attachments: anexos });
+  } catch (err) {
+    console.error('[notaFiscal] falha ao avisar o admin:', err);
+  }
+}
+
+const mesAnoComp = (c: string) => `${c.slice(5)}/${c.slice(0, 4)}`;
+
+// ── Agendamento com boleto ──
+// No dia agendado: gera o boleto no Asaas e manda pro cliente (sem nota).
+// A nota sai sozinha quando o boleto é pago (aoPagarBoleto, via webhook).
+async function cobrarAgendamento(ag: any, competencia: string) {
+  const itens = (ag.itens as ItemCobrado[]).map((i) => ({ cnpj: String(i.cnpj), valor: Number(i.valor) }));
+  const lote = (await pool.query(
+    `INSERT INTO nfse_lotes (agendamento_id, nome, competencia, nota_ids, falhas, email_cliente, status)
+     VALUES ($1, $2, $3, '{}', '[]', $4, 'aguardando_pagamento') RETURNING *`,
+    [ag.id, ag.nome, competencia, ag.email_cliente]
+  )).rows[0];
+
+  try {
+    const nomeDe = async (cnpj: string) => (await buscarTomador(cnpj)).dados?.nome || ag.nome;
+    const cobrancas = ag.boleto_modo === 'por_cnpj'
+      ? await Promise.all(itens.map(async (i) => ({ pagadorNome: await nomeDe(i.cnpj), itens: [i] })))
+      : [{ pagadorNome: await nomeDe(itens[0].cnpj), itens }];
+    const boletos = await gerarBoletos({
+      ref: `nfse_lote:${lote.id}`,
+      cobrancas,
+      vencimento: vencimentoNoDia(Number(ag.boleto_dia_venc) || 10),
+      nomeLote: ag.nome,
+      email: ag.email_cliente,
+    });
+    const { anexos, html } = await anexosEHtmlDosBoletos(boletos);
+    await transporteGmail().sendMail({
+      from: `SMART HELP <${process.env.GMAIL_USER}>`,
+      to: ag.email_cliente,
+      subject: `Boleto SmartPrice — mensalidade ${mesAnoComp(competencia)}${boletos.length > 1 ? ` (${boletos.length} boletos)` : ''}`,
+      html: `
+        <p>Olá! Segue ${boletos.length === 1 ? 'o boleto' : 'os boletos'} da mensalidade do SmartPrice de ${mesAnoComp(competencia)} (PDF em anexo):</p>
+        ${html}
+        <p>A nota fiscal será enviada para este e-mail assim que o pagamento for confirmado.</p>
+        <p>SMART HELP</p>
+      `,
+      attachments: anexos,
+    });
+    console.log(`[notaFiscal] agendamento ${ag.id} (${ag.nome}) ${competencia}: ${boletos.length} boleto(s) enviado(s)`);
+    await avisarAdmin(
+      `[Boleto enviado] ${ag.nome} — ${mesAnoComp(competencia)}`,
+      `<p>O boleto de <b>${escapeHtml(ag.nome)}</b> foi gerado e enviado para ${escapeHtml(ag.email_cliente)}.</p>${html}<p>A nota fiscal sai sozinha quando o pagamento cair.</p>`
+    );
+  } catch (err: any) {
+    console.error('[notaFiscal] boleto do agendamento', ag.id, err);
+    const falhas = [{ cnpj: 'boleto', erro: `Boleto não foi gerado/enviado: ${err?.message || err}` }];
+    await pool.query(`UPDATE nfse_lotes SET status = 'falhou', falhas = $2 WHERE id = $1`, [lote.id, JSON.stringify(falhas)]);
+    await avisarAdmin(`[ERRO] Boleto de ${ag.nome} — ${mesAnoComp(competencia)}`, `<p>O boleto de <b>${escapeHtml(ag.nome)}</b> não saiu.</p>${listaDeFalhas(falhas)}`);
+  }
+}
+
+/** Boleto pago (webhook do Asaas): emite as notas dele e manda pro cliente. */
+export async function aoPagarBoleto(boleto: BoletoAsaas) {
+  const loteId = Number(/^nfse_lote:(\d+)$/.exec(boleto.ref)?.[1]);
+  if (!loteId) return;
+  const lote = (await pool.query('SELECT * FROM nfse_lotes WHERE id = $1', [loteId])).rows[0];
+  const ag = lote?.agendamento_id ? (await pool.query('SELECT * FROM nfse_agendamentos WHERE id = $1', [lote.agendamento_id])).rows[0] : null;
+  if (!lote || !ag) {
+    await marcarNotasDoBoleto(boleto.id, [], 'erro');
+    await avisarAdmin(`[ERRO] Boleto pago sem agendamento`, `<p>O boleto ${escapeHtml(boleto.payment_id)} (${escapeHtml(boleto.nome || '')}) foi pago, mas o agendamento dele não existe mais. Emita a nota pela tela.</p>`);
+    return;
+  }
+  if (!NFSE_TOKEN) {
+    await marcarNotasDoBoleto(boleto.id, [], 'erro');
+    console.error('[notaFiscal] boleto pago mas este servidor não emite nota (sem NFSE_API_TOKEN)');
+    return;
+  }
+
+  const { idsAutorizados, falhas } = await emitirItensDoAgendamento(ag, boleto.itens, lote.competencia);
+  const notas = await notasAutorizadas(idsAutorizados);
+  let enviado = false;
+  if (notas.length && process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) {
+    try {
+      await enviarZipPorEmail(notas, lote.email_cliente, lote.nome);
+      enviado = true;
+    } catch (err) {
+      console.error('[notaFiscal] falha ao mandar a nota do boleto pago:', err);
+    }
+  }
+  await marcarNotasDoBoleto(boleto.id, idsAutorizados, falhas.length || !enviado ? 'erro' : 'enviada');
+
+  // Lote fecha quando todos os boletos dele foram pagos e as notas saíram.
+  const atualizado = (await pool.query(
+    `UPDATE nfse_lotes SET nota_ids = nota_ids || $2::int[], falhas = falhas || $3::jsonb WHERE id = $1 RETURNING *`,
+    [lote.id, idsAutorizados, JSON.stringify(falhas)]
+  )).rows[0];
+  const todos = await boletosDosRefs([boleto.ref]);
+  const ativos = todos.filter((b) => b.status !== 'cancelado');
+  if (ativos.every((b) => b.status === 'pago' && (b.id === boleto.id ? !falhas.length && enviado : b.notas_status === 'enviada'))) {
+    await pool.query(`UPDATE nfse_lotes SET status = 'enviado', enviado_em = NOW() WHERE id = $1`, [lote.id]);
+  } else if (atualizado.status === 'aguardando_pagamento' && (falhas.length || !enviado)) {
+    await pool.query(`UPDATE nfse_lotes SET status = 'conferir' WHERE id = $1`, [lote.id]);
+  }
+
+  await avisarAdmin(
+    `[Boleto pago] ${lote.nome} — ${mesAnoComp(lote.competencia)}${enviado ? ' — nota enviada' : ' — CONFERIR'}`,
+    `<p>O boleto de <b>${escapeHtml(lote.nome)}</b> (${moedaBr(Number(boleto.valor))}) foi pago.</p>
+     ${notas.length ? tabelaDasNotas(notas) : '<p>Nenhuma nota foi autorizada.</p>'}
+     ${listaDeFalhas(falhas)}
+     <p>${enviado ? `Nota enviada para ${escapeHtml(lote.email_cliente)}.` : '<b>A nota NÃO foi enviada ao cliente.</b> Confira em Financeiro → Notas Fiscais.'}</p>`
+  );
+}
+
+async function executarAgendamento(ag: any, competencia: string) {
+  if (ag.boleto) return cobrarAgendamento(ag, competencia);
+  const { idsAutorizados, falhas } = await emitirItensDoAgendamento(ag, ag.itens, competencia);
 
   const lote = await pool.query(
     `INSERT INTO nfse_lotes (agendamento_id, nome, competencia, nota_ids, falhas, email_cliente, status)
@@ -786,9 +915,7 @@ async function executarAgendamento(ag: any, competencia: string) {
   if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) return lote.rows[0];
   try {
     const notas = await notasAutorizadas(idsAutorizados);
-    const listaFalhas = falhas.length
-      ? `<p><b style="color:#b00">${falhas.length} não saíram:</b></p><ul>${falhas.map((f) => `<li>${escapeHtml(formatCnpj(f.cnpj))} — ${escapeHtml(f.erro)}</li>`).join('')}</ul>`
-      : '';
+    const listaFalhas = listaDeFalhas(falhas);
     await transporteGmail().sendMail({
       from: `SMART HELP <${process.env.GMAIL_USER}>`,
       to: process.env.GMAIL_USER,
@@ -873,7 +1000,12 @@ router.post('/agendamentos', apiAuth, async (req: Request, res: Response) => {
   const servicoCodigo = String(req.body?.servicoCodigo || '').replace(/\D/g, '');
   const cnae = String(req.body?.cnae || CNAE_PADRAO).replace(/\D/g, '');
   const email = String(req.body?.email || '').trim();
+  const boleto = req.body?.boleto === true;
+  const boletoDiaVenc = Number(req.body?.boletoDiaVenc);
+  const boletoModo = req.body?.boletoModo === 'por_cnpj' ? 'por_cnpj' : 'total';
 
+  if (boleto && (!Number.isInteger(boletoDiaVenc) || boletoDiaVenc < 1 || boletoDiaVenc > 28)) return res.status(422).json({ error: 'Dia de vencimento do boleto precisa ser de 1 a 28.' });
+  if (boleto && !asaasConfigurado()) return res.status(422).json({ error: 'O Asaas ainda não está ligado no servidor — não dá pra cobrar por boleto.' });
   if (!chave || !nome) return res.status(422).json({ error: 'Escolha o grupo ou a bandeira.' });
   if (!Number.isInteger(dia) || dia < 1 || dia > 28) return res.status(422).json({ error: 'Dia do mês precisa ser de 1 a 28.' });
   if (itens.length === 0) return res.status(422).json({ error: 'Marque pelo menos um CNPJ.' });
@@ -889,13 +1021,14 @@ router.post('/agendamentos', apiAuth, async (req: Request, res: Response) => {
 
   try {
     const result = await pool.query(
-      `INSERT INTO nfse_agendamentos (chave, nome, dia, itens, descricao, servico_codigo, cnae, email_cliente, ativo, ultima_competencia)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9)
+      `INSERT INTO nfse_agendamentos (chave, nome, dia, itens, descricao, servico_codigo, cnae, email_cliente, ativo, ultima_competencia, boleto, boleto_dia_venc, boleto_modo)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, $10, $11, $12)
        ON CONFLICT (chave) DO UPDATE SET nome = $2, dia = $3, itens = $4, descricao = $5, servico_codigo = $6, cnae = $7,
          email_cliente = $8, ativo = TRUE,
-         ultima_competencia = COALESCE(nfse_agendamentos.ultima_competencia, $9)
+         ultima_competencia = COALESCE(nfse_agendamentos.ultima_competencia, $9),
+         boleto = $10, boleto_dia_venc = $11, boleto_modo = $12
        RETURNING *`,
-      [chave, nome, dia, JSON.stringify(itens), descricao, servicoCodigo, cnae, email, competenciaInicial]
+      [chave, nome, dia, JSON.stringify(itens), descricao, servicoCodigo, cnae, email, competenciaInicial, boleto, boleto ? boletoDiaVenc : null, boletoModo]
     );
     res.json(result.rows[0]);
   } catch (err: any) {
@@ -928,10 +1061,18 @@ router.delete('/agendamentos/:id', apiAuth, async (req: Request, res: Response) 
 // Lotes emitidos pelo agendador, esperando o José conferir e liberar.
 router.get('/lotes', apiAuth, async (_req: Request, res: Response) => {
   try {
-    const lotes = await pool.query(`SELECT * FROM nfse_lotes WHERE status = 'conferir' OR created_at > NOW() - INTERVAL '45 days' ORDER BY created_at DESC LIMIT 30`);
+    const lotes = await pool.query(`SELECT * FROM nfse_lotes WHERE status IN ('conferir', 'aguardando_pagamento') OR created_at > NOW() - INTERVAL '45 days' ORDER BY created_at DESC LIMIT 30`);
     const ids = lotes.rows.flatMap((l) => l.nota_ids);
     const notas = ids.length ? (await pool.query('SELECT id, numero_nota, cnpj_tomador, nome_tomador, valor FROM notas_fiscais WHERE id = ANY($1::int[])', [ids])).rows : [];
-    res.json(lotes.rows.map((l) => ({ ...l, notas: notas.filter((n) => l.nota_ids.includes(n.id)) })));
+    const boletos = await boletosDosRefs(lotes.rows.map((l) => `nfse_lote:${l.id}`));
+    res.json(lotes.rows.map((l) => ({
+      ...l,
+      notas: notas.filter((n) => l.nota_ids.includes(n.id)),
+      boletos: boletos.filter((b) => b.ref === `nfse_lote:${l.id}`).map((b) => ({
+        id: b.id, nome: b.nome, valor: Number(b.valor), vencimento: String((b.vencimento as any) instanceof Date ? (b.vencimento as any).toISOString() : b.vencimento).slice(0, 10),
+        status: b.status, notasStatus: b.notas_status, invoiceUrl: b.invoice_url, pagoEm: b.pago_em,
+      })),
+    })));
   } catch (err: any) {
     console.error('[notaFiscal] GET /lotes:', err);
     res.status(500).json({ error: 'Erro ao carregar lotes.' });
@@ -959,6 +1100,36 @@ router.post('/lotes/:id/enviar', apiAuth, async (req: Request, res: Response) =>
   } catch (err: any) {
     console.error('[notaFiscal] POST /lotes/:id/enviar:', err);
     res.status(500).json({ error: 'Erro ao enviar o lote. Tente novamente.' });
+  }
+});
+
+// Boleto pago cuja nota não saiu (prefeitura fora, etc.): tenta de novo.
+router.post('/boletos/:id/emitir-nota', apiAuth, async (req: Request, res: Response) => {
+  try {
+    const b = (await pool.query(`SELECT * FROM boletos_asaas WHERE id = $1`, [req.params.id])).rows[0];
+    if (!b) return res.status(404).json({ error: 'Boleto não encontrado.' });
+    if (b.status !== 'pago') return res.status(409).json({ error: 'Esse boleto ainda não foi pago.' });
+    if (b.notas_status === 'enviada' || b.notas_status === 'emitindo') return res.status(409).json({ error: 'A nota desse boleto já saiu ou está saindo.' });
+    // Só os CNPJs que ainda não têm nota autorizada deste boleto.
+    const jaSaiu = new Set((await notasAutorizadas(b.nota_ids)).map((n: any) => n.cnpj_tomador));
+    const pendentes = (b.itens as ItemCobrado[]).filter((i) => !jaSaiu.has(i.cnpj));
+    if (pendentes.length === 0) return res.status(409).json({ error: 'Todas as notas desse boleto já saíram.' });
+    await pool.query(`UPDATE boletos_asaas SET notas_status = 'emitindo' WHERE id = $1`, [b.id]);
+    setImmediate(() => { aoPagarBoleto({ ...b, itens: pendentes }).catch((e) => console.error('[notaFiscal] reemitir nota do boleto:', e)); });
+    res.json({ ok: true });
+  } catch (err: any) {
+    console.error('[notaFiscal] POST /boletos/:id/emitir-nota:', err);
+    res.status(500).json({ error: 'Erro ao emitir a nota do boleto.' });
+  }
+});
+
+router.post('/boletos/:id/cancelar', apiAuth, async (req: Request, res: Response) => {
+  try {
+    await cancelarBoleto(Number(req.params.id));
+    res.json({ ok: true });
+  } catch (err: any) {
+    console.error('[notaFiscal] POST /boletos/:id/cancelar:', err);
+    res.status(502).json({ error: err.message || 'Erro ao cancelar o boleto.' });
   }
 });
 
