@@ -118,6 +118,11 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
   });
   const [ramoFilter, setRamoFilter] = useState<'' | RamoProduto>('');
   const [bulkRamo, setBulkRamo] = useState<RamoProduto | null>(null);
+  const [soSemFoto, setSoSemFoto] = useState(false);
+  // Fotos achadas na internet pelo nome (botão "Buscar foto na internet")
+  const [fotosWeb, setFotosWeb] = useState<{ url: string; origem: string }[] | null>(null);
+  const [buscandoFotos, setBuscandoFotos] = useState(false);
+  const [baixandoFoto, setBaixandoFoto] = useState<string | null>(null);
   const [importarCodigosAberto, setImportarCodigosAberto] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -323,6 +328,41 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
     setFormData(f => ({ ...f, image: URL.createObjectURL(file) }));
   };
 
+  const buscarFotosWeb = async () => {
+    const q = (formData.name || '').trim();
+    if (!q) { toast.error('Preencha o nome do produto primeiro.'); return; }
+    setBuscandoFotos(true);
+    try {
+      const r = await fetch(`/api/produtos/importar-fotos?q=${encodeURIComponent(q)}`);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Falha ao buscar fotos');
+      setFotosWeb(d.fotos || []);
+      if (!(d.fotos || []).length) toast.info('Não achei fotos pra esse nome.');
+    } catch (e: any) {
+      toast.error(e.message || 'Falha ao buscar fotos');
+    } finally {
+      setBuscandoFotos(false);
+    }
+  };
+
+  const escolherFotoWeb = async (url: string) => {
+    if (!formData.category) { toast.error('Selecione uma categoria antes de escolher a imagem!'); return; }
+    setBaixandoFoto(url);
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error();
+      const blob = await r.blob();
+      if (!blob.type.startsWith('image/')) throw new Error();
+      const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+      await selectFile(new File([blob], `${(formData.barcode || 'produto').replace(/\D/g, '') || 'produto'}.${ext}`, { type: blob.type }));
+      setFotosWeb(null);
+    } catch {
+      toast.error('Não consegui baixar essa foto. Tente outra.');
+    } finally {
+      setBaixandoFoto(null);
+    }
+  };
+
   const doUpload = async (file: File, category: string, name: string, duplicate: boolean, removeBg: boolean): Promise<{ url: string; thumbUrl: string; duplicated: boolean } | null> => {
     setIsUploading(true);
     setUploadProgress(5);
@@ -488,7 +528,8 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
     const matchesTerm = !term || (p.name || '').toLowerCase().includes(term) || (p.category || '').toLowerCase().includes(term) || (p.description || '').toLowerCase().includes(term) || (p.barcode || '').toLowerCase().includes(term) || (p.barcode2 || '').toLowerCase().includes(term);
     const matchesCategory = !categoryFilter || (p.category || '').trim().toLowerCase() === categoryFilter.trim().toLowerCase();
     const matchesRamo = !ramoFilter || (p.ramo || 'farmacia') === ramoFilter;
-    return matchesTerm && matchesCategory && matchesRamo;
+    const matchesFoto = !soSemFoto || !p.image;
+    return matchesTerm && matchesCategory && matchesRamo && matchesFoto;
   }).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
 
   const openModal = (product?: Product) => {
@@ -504,6 +545,7 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
     setDuplicateOption(false);
     setDuplicateMatch(null);
     setDuplicateMatchFromBarcode(false);
+    setFotosWeb(null);
     setIsModalOpen(true);
   };
 
@@ -579,6 +621,10 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
             {RAMOS_PRODUTO.map(r => <option key={r.valor} value={r.valor}>{r.rotulo}</option>)}
           </select>
         )}
+        <label className="flex items-center gap-2 px-3 py-2 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg text-sm text-black dark:text-white cursor-pointer select-none whitespace-nowrap">
+          <input type="checkbox" checked={soSemFoto} onChange={e => setSoSemFoto(e.target.checked)} className="w-3.5 h-3.5" />
+          Só sem foto
+        </label>
       </div>
 
       {/* Lista em cards */}
@@ -777,6 +823,13 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
                         className="w-full px-3 py-2 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 outline-none text-black dark:text-white"
                         value={formData.image?.startsWith('blob:') ? '' : (formData.image || '')}
                         onChange={e => { setPendingFile(null); setDuplicateOption(false); setRemoveBgOption(true); setFormData({ ...formData, image: e.target.value }); }} />
+                      {ehAdmin && (
+                        <button type="button" onClick={buscarFotosWeb} disabled={buscandoFotos}
+                          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-50">
+                          {buscandoFotos ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                          Buscar foto na internet
+                        </button>
+                      )}
                       {pendingFile && (
                         <>
                           <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer select-none">
@@ -793,6 +846,24 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
                       )}
                     </div>
                   </div>
+                  {fotosWeb && fotosWeb.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Clique na melhor foto (o fundo sai na hora de salvar):</p>
+                        <button type="button" onClick={() => setFotosWeb(null)} className="text-[11px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200">Fechar</button>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {fotosWeb.map(f => (
+                          <button key={f.url} type="button" onClick={() => escolherFotoWeb(f.url)} disabled={!!baixandoFoto} title={f.origem}
+                            className="relative aspect-square bg-white border border-zinc-200 dark:border-zinc-700 rounded-md overflow-hidden hover:border-blue-500 flex items-center justify-center">
+                            <img src={f.url} alt="" className="max-w-full max-h-full object-contain" loading="lazy" />
+                            {baixandoFoto === f.url && <span className="absolute inset-0 bg-white/70 flex items-center justify-center"><Loader2 className="w-4 h-4 animate-spin text-blue-600" /></span>}
+                            <span className="absolute bottom-0 inset-x-0 bg-white/90 text-[9px] text-zinc-600 truncate px-1">{f.origem}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </form>
             </div>
