@@ -3,7 +3,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import { useStore } from '../store';
 import {
   ArrowRight, Store, Users, Flag, LayoutGrid, Database,
-  Megaphone, ListPlus, AlertTriangle, Clock, LogOut, MessageCircle, Image as ImageIcon, Wallet, CalendarClock, LifeBuoy
+  Megaphone, ListPlus, AlertTriangle, Clock, UserX, LogOut, MessageCircle, Image as ImageIcon, Wallet, CalendarClock, LifeBuoy
 } from 'lucide-react';
 import { cn, isStoreOnline } from '../lib/utils';
 import { QuickListModal, QuickListItem } from './ui/QuickListModal';
@@ -14,7 +14,7 @@ import FinanceiroPanel from './FinanceiroPanel';
 import DespesaVencimentoNotificacao from './DespesaVencimentoNotificacao';
 import DominioVencimentoNotificacao from './DominioVencimentoNotificacao';
 
-type QuickListKind = 'stores' | 'suspended' | 'online' | 'flags' | 'paymentPending' | null;
+type QuickListKind = 'stores' | 'suspended' | 'online' | 'flags' | 'paymentPending' | 'neverAccessed' | null;
 
 // Curva de ease-out forte (cubic-bezier(0.23, 1, 0.32, 1)) — a padrão do CSS é fraca demais.
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
@@ -52,6 +52,10 @@ const AdminDashboard: React.FC = () => {
   const onlineStores = allowedStores.filter(isStoreOnline).length;
   const suspendedStores = allowedStores.filter(s => s.isSuspended).length;
   const paymentPendingStores = allowedStores.filter(s => s.isPaymentBlocked).length;
+  // Nunca acessou: CNPJ cadastrado sem nenhum acesso registrado (nem online agora).
+  // Obs.: "Limpar histórico de acessos" apaga o lastAccess de quem está offline,
+  // então depois de limpar essas lojas também contam aqui até entrarem de novo.
+  const neverAccessedList = allowedStores.filter(s => !s.lastAccess && !isStoreOnline(s));
 
   const recentAccess = [...allowedStores]
     .filter(s => s.lastAccess)
@@ -75,6 +79,7 @@ const AdminDashboard: React.FC = () => {
     { label: 'Lojas Autorizadas', value: totalStores, icon: Store, color: 'text-blue-600 bg-blue-50 dark:bg-blue-900/20', onClick: () => setQuickList('stores') },
     { label: 'Online Agora', value: onlineStores, icon: Users, color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-900/20', onClick: () => setQuickList('online') },
     { label: 'Suspensas', value: suspendedStores, icon: AlertTriangle, color: 'text-red-600 bg-red-50 dark:bg-red-900/20', onClick: () => setQuickList('suspended') },
+    { label: 'Nunca Acessaram', value: neverAccessedList.length, icon: UserX, color: 'text-zinc-600 bg-zinc-100 dark:bg-zinc-800', onClick: () => setQuickList('neverAccessed') },
     { label: 'Pendência Pagamento', value: paymentPendingStores, icon: Wallet, color: 'text-orange-600 bg-orange-50 dark:bg-orange-900/20', onClick: () => setQuickList('paymentPending') },
     { label: 'Modelos de Etiquetas', value: layouts.length, icon: LayoutGrid, color: 'text-violet-600 bg-violet-50 dark:bg-violet-900/20' },
     { label: 'Produtos Cadastrados', value: products.length, icon: Database, color: 'text-amber-600 bg-amber-50 dark:bg-amber-900/20', onClick: () => setProductModalOpen(true) },
@@ -130,6 +135,16 @@ const AdminDashboard: React.FC = () => {
       items: flags.map(f => ({ primary: f })),
       emptyText: 'Nenhuma bandeira cadastrada.',
       footerAction: { label: 'Abrir Gerenciamento Completo', onClick: () => openFullManagement('flags') },
+    },
+    neverAccessed: {
+      title: 'CNPJs que Nunca Acessaram',
+      icon: UserX,
+      items: neverAccessedList.map(s => ({
+        primary: s.cnpj,
+        secondary: [s.bandeira, s.isSuspended ? 'suspensa' : ''].filter(Boolean).join(' · '),
+      })),
+      emptyText: 'Todos os CNPJs cadastrados já acessaram o sistema.',
+      footerAction: { label: 'Abrir Gerenciamento Completo', onClick: () => openFullManagement('stores') },
     },
     paymentPending: {
       title: 'Pendências de Pagamento',
@@ -205,7 +220,7 @@ const AdminDashboard: React.FC = () => {
         </motion.div>
 
         {/* Stats grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-4">
           {stats.map((stat, i) => {
             const Wrapper = stat.onClick ? 'button' : 'div';
             return (
