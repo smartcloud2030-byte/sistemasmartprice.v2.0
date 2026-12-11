@@ -52,27 +52,63 @@ const ProductSelector: React.FC<{
     }
   };
 
+  // Admin recebe o catálogo inteiro (farmácia + varejo); a loja já vem filtrada
+  // pelo servidor. Quando os dois ramos estão na lista, divide em duas abas pra
+  // os produtos de mercado (quase todos sem foto) não se misturarem com os de farmácia.
+  const [ramoVer, setRamoVerState] = useState<'farmacia' | 'varejo'>(() =>
+    (typeof localStorage !== 'undefined' && localStorage.getItem('sp_ramo_busca') === 'varejo') ? 'varejo' : 'farmacia');
+  const setRamoVer = (r: 'farmacia' | 'varejo') => {
+    setRamoVerState(r);
+    try { localStorage.setItem('sp_ramo_busca', r); } catch { /* sem storage */ }
+  };
+  const dividirRamo = useMemo(
+    () => products.some(p => p.ramo === 'varejo') && products.some(p => (p.ramo || 'farmacia') === 'farmacia'),
+    [products]
+  );
+  const produtosVisiveis = useMemo(() => {
+    if (!dividirRamo) return products;
+    return products.filter(p => p.ramo === 'ambos' || (ramoVer === 'varejo' ? p.ramo === 'varejo' : (p.ramo || 'farmacia') === 'farmacia'));
+  }, [products, dividirRamo, ramoVer]);
+
+  const seletorRamo = dividirRamo ? (
+    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">
+      {(['farmacia', 'varejo'] as const).map(r => (
+        <button
+          key={r}
+          type="button"
+          onClick={() => setRamoVer(r)}
+          className={`py-2 rounded-md text-xs font-bold uppercase tracking-wide transition-colors ${
+            ramoVer === r ? 'bg-blue-600 text-white' : 'text-zinc-500 hover:text-black dark:hover:text-white'
+          }`}
+        >
+          {r === 'farmacia' ? 'Farmácia (com foto)' : 'Varejo (sem foto)'}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
   const filterProducts = (term: string) => {
     if (!term.trim()) return [];
     const lowerTerm = term.toLowerCase().trim();
     const tokens = lowerTerm.split(/\s+/).filter(t => t.length > 0);
 
-    return products.filter(p => {
+    return produtosVisiveis.filter(p => {
       const searchContent = `${p.name || ''} ${p.category || ''} ${p.description || ''} ${p.barcode || ''} ${p.barcode2 || ''}`.toLowerCase();
       return tokens.every(token => searchContent.includes(token));
     });
   };
 
-  const filteredProducts1 = useMemo(() => filterProducts(searchTerm1), [searchTerm1, products]);
-  const filteredProducts2 = useMemo(() => filterProducts(searchTerm2), [searchTerm2, products]);
-  const filteredProducts3 = useMemo(() => filterProducts(searchTerm3), [searchTerm3, products]);
-  const generalFilteredProducts = useMemo(() => filterProducts(generalSearchTerm), [generalSearchTerm, products]);
+  const filteredProducts1 = useMemo(() => filterProducts(searchTerm1), [searchTerm1, produtosVisiveis]);
+  const filteredProducts2 = useMemo(() => filterProducts(searchTerm2), [searchTerm2, produtosVisiveis]);
+  const filteredProducts3 = useMemo(() => filterProducts(searchTerm3), [searchTerm3, produtosVisiveis]);
+  const generalFilteredProducts = useMemo(() => filterProducts(generalSearchTerm), [generalSearchTerm, produtosVisiveis]);
   // por padrão só lista ao buscar; mostrarTodosSemBusca inverte isso pra quem precisa do catálogo inteiro visível
-  const generalList = mostrarTodosSemBusca && !generalSearchTerm.trim() ? products : generalFilteredProducts;
+  const generalList = mostrarTodosSemBusca && !generalSearchTerm.trim() ? produtosVisiveis : generalFilteredProducts;
 
   if (onSelect) {
     return (
       <div className="space-y-4">
+        {seletorRamo}
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 w-4 h-4" />
           <input
@@ -166,6 +202,7 @@ const ProductSelector: React.FC<{
 
   return (
     <div className="p-4 space-y-5">
+      {seletorRamo}
       <ProductSlot
         slot={1}
         searchTerm={searchTerm1}
