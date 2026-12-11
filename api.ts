@@ -262,13 +262,10 @@ async function autorizarGravacaoSettings(req: Request, res: Response, next: Next
 // ═══════════════════════════════════════════
 
 // Listar produtos
-// Loja só vê o ramo dela (farmácia ou varejo) + os produtos 'ambos'.
-// Admin vê tudo; pode filtrar com ?ramo=.
+// Ramo desligado (José, 11/12/2026): toda loja vê o catálogo inteiro.
+// A coluna products.ramo continua no banco; admin ainda pode filtrar com ?ramo=.
 function filtroRamo(req: Request, params: any[]): string {
-  if (req.sessao?.papel === 'loja') {
-    params.push(ramoDaLoja((req as any).loja));
-    return ` AND COALESCE(ramo, 'farmacia') IN ($${params.length}, 'ambos')`;
-  }
+  if (req.sessao?.papel === 'loja') return '';
   const pedido = normalizarRamoProduto(req.query.ramo);
   if (pedido) {
     params.push(pedido);
@@ -896,7 +893,7 @@ router.get('/products/:id', exigirSessaoValida(), async (req: Request, res: Resp
 // Ramo de um produto novo: o escolhido na tela; sem escolha, o da loja
 // (admin sem escolha = farmácia, como todo o catálogo antigo).
 function ramoPadrao(req: Request, pedido: unknown): RamoProduto {
-  return normalizarRamoProduto(pedido) ?? (req.sessao?.papel === 'loja' ? ramoDaLoja((req as any).loja) : 'farmacia');
+  return normalizarRamoProduto(pedido) ?? 'ambos';
 }
 
 // Criar produto
