@@ -7,7 +7,7 @@ import { Plus, Search, Edit2, Trash2, Package, RefreshCw, AlertTriangle, AlertCi
 import { isValidImageUrl, getProxyUrl, cn } from '../lib/utils';
 import { toast } from 'sonner';
 import ImportarPorCodigo from './ImportarPorCodigo';
-import type { RamoProduto } from '../lib/ramo';
+import { RAMOS_PRODUTO, rotuloRamo, type RamoProduto } from '../lib/ramo';
 
 
 const CATEGORY_FOLDER: Record<string, string> = {
@@ -110,8 +110,14 @@ export interface CadastroRapido {
 const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
   const { products, fetchProducts, currentUser } = useStore();
   const ehAdmin = useStore((s) => s.userRole === 'admin');
-  // Ramo desligado (11/12/2026): produto novo entra como 'ambos' e toda loja vê tudo.
-  const ramoNovo: RamoProduto = 'ambos';
+  // Ramo de produto novo: o da loja logada; admin começa em farmácia.
+  const ramoNovo: RamoProduto = useStore((s) => {
+    if (s.userRole === 'admin') return 'farmacia';
+    const cnpj = (s.currentUser?.cnpj || '').replace(/\D/g, '');
+    return s.allowedStores.find((x) => (x.cnpj || '').replace(/\D/g, '') === cnpj)?.ramo === 'varejo' ? 'varejo' : 'farmacia';
+  });
+  const [ramoFilter, setRamoFilter] = useState<'' | RamoProduto>('');
+  const [bulkRamo, setBulkRamo] = useState<RamoProduto | null>(null);
   const [soSemFoto, setSoSemFoto] = useState(false);
   // Fotos achadas na internet pelo nome (botão "Buscar foto na internet")
   const [fotosWeb, setFotosWeb] = useState<{ url: string; origem: string }[] | null>(null);
@@ -523,8 +529,9 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
     const term = searchTerm.toLowerCase().trim();
     const matchesTerm = !term || (p.name || '').toLowerCase().includes(term) || (p.category || '').toLowerCase().includes(term) || (p.description || '').toLowerCase().includes(term) || (p.barcode || '').toLowerCase().includes(term) || (p.barcode2 || '').toLowerCase().includes(term);
     const matchesCategory = !categoryFilter || (p.category || '').trim().toLowerCase() === categoryFilter.trim().toLowerCase();
+    const matchesRamo = !ramoFilter || (p.ramo || 'farmacia') === ramoFilter;
     const matchesFoto = !soSemFoto || !p.image;
-    return matchesTerm && matchesCategory && matchesFoto;
+    return matchesTerm && matchesCategory && matchesRamo && matchesFoto;
   }).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
 
   const openModal = (product?: Product) => {
@@ -609,6 +616,13 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
           <option value="">Todas categorias</option>
           {categories.map(cat => <option key={cat} value={cat}>{formatCatName(cat)}</option>)}
         </select>
+        {ehAdmin && (
+          <select className="sm:w-40 px-3 py-2 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg outline-none text-sm text-black dark:text-white"
+            value={ramoFilter} onChange={e => setRamoFilter(e.target.value as '' | RamoProduto)}>
+            <option value="">Todos os ramos</option>
+            {RAMOS_PRODUTO.map(r => <option key={r.valor} value={r.valor}>{r.rotulo}</option>)}
+          </select>
+        )}
         <label className="flex items-center gap-2 px-3 py-2 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg text-sm text-black dark:text-white cursor-pointer select-none whitespace-nowrap">
           <input type="checkbox" checked={soSemFoto} onChange={e => setSoSemFoto(e.target.checked)} className="w-3.5 h-3.5" />
           Só sem foto
@@ -636,6 +650,9 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
                   <span className="text-blue-600 dark:text-blue-400 font-semibold text-sm">{product.price}</span>
                   {product.category && (
                     <span className={`text-[11px] px-2 py-0.5 rounded-md font-medium ${getCategoryColor(product.category)}`}>{formatCatName(product.category)}</span>
+                  )}
+                  {ehAdmin && (
+                    <span className="text-[11px] px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-600 text-zinc-600 dark:text-zinc-300">{rotuloRamo(product.ramo)}</span>
                   )}
                 </div>
                 <div className="flex gap-1.5 mt-1.5">
@@ -716,6 +733,21 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
                   )}
                 </div>
 
+                <div className="bg-zinc-50 dark:bg-zinc-800/60 rounded-lg p-3 space-y-2">
+                  <p className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">Ramo</p>
+                  <div className="grid grid-cols-3 border border-zinc-300 dark:border-zinc-700 rounded-lg overflow-hidden">
+                    {RAMOS_PRODUTO.map((r, i) => (
+                      <button key={r.valor} type="button" onClick={() => setFormData({ ...formData, ramo: r.valor })}
+                        className={cn('py-2 text-sm font-medium transition-colors', i > 0 && 'border-l border-zinc-300 dark:border-zinc-700',
+                          (formData.ramo || 'farmacia') === r.valor ? 'bg-blue-600 text-white' : 'bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700')}>
+                        {r.rotulo}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {(formData.ramo || 'farmacia') === 'ambos' ? 'Aparece pras farmácias e pro varejo.' : (formData.ramo === 'varejo' ? 'Só as lojas de varejo encontram este produto.' : 'Só as farmácias encontram este produto.')}
+                  </p>
+                </div>
 
                 <div className="bg-zinc-50 dark:bg-zinc-800/60 rounded-lg p-3 space-y-2">
                   <p className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">Preço e categoria</p>
@@ -898,6 +930,13 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
                     {categories.map(cat => <option key={cat} value={cat}>{formatCatName(cat)}</option>)}
                   </select>
                 </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Ramo do lote:</label>
+                  <select className="px-2 py-1.5 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg text-sm text-black dark:text-white"
+                    value={bulkRamo ?? ramoNovo} onChange={e => setBulkRamo(e.target.value as RamoProduto)}>
+                    {RAMOS_PRODUTO.map(r => <option key={r.valor} value={r.valor}>{r.rotulo}</option>)}
+                  </select>
+                </div>
               </div>
 
               <label
@@ -1030,7 +1069,7 @@ const ProductManager = ({ rapido }: { rapido?: CadastroRapido } = {}) => {
                 const valid = rows.filter(p => p.name.trim());
                 setIsLoading(true);
                 try {
-                  await apiCall('POST', '/products/bulk', valid.map(p => ({ name: p.name, description: p.description, price: p.price || 'R$ 0,00', image: p.image || null, thumb_image: p.thumb_image || null, category: p.category, barcode: p.barcode || null, barcode2: p.barcode2 || null, ramo: ramoNovo })));
+                  await apiCall('POST', '/products/bulk', valid.map(p => ({ name: p.name, description: p.description, price: p.price || 'R$ 0,00', image: p.image || null, thumb_image: p.thumb_image || null, category: p.category, barcode: p.barcode || null, barcode2: p.barcode2 || null, ramo: bulkRamo ?? ramoNovo })));
                   setIsMultiRegisterModalOpen(false);
                   await fetchProducts(); await fetchProductCount();
                   toast.success(`${valid.length} produtos cadastrados!`);
