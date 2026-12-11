@@ -125,6 +125,11 @@ export interface Layout {
   priceStyle?: 'padrao' | 'encarte';
   // Trava: ninguém arrasta nome/subtítulo/descrição/preço e a fonte se ajusta pra não cortar nem sobrepor.
   textLock?: boolean;
+  // Modelo de 1 produto só (varejo): a busca não mostra "Superior/Central/Inferior".
+  umProduto?: boolean;
+  // Desenha o código de barras do produto escolhido no canto da plaquinha.
+  showBarcode?: boolean;
+  barcodePos?: { x: number; y: number; width: number; height: number };
   optionalText1?: OptionalTextSettings;
   optionalText2?: OptionalTextSettings;
   optionalText3?: OptionalTextSettings;
@@ -304,6 +309,8 @@ interface AppState {
   setLayoutManagerModalOpen: (open: boolean) => void;
   fetchProducts: () => Promise<void>;
   selectProduct: (slot: 1 | 2 | 3, product: Product) => void;
+  /** código de barras do produto escolhido no slot 1 (vai no canto dos modelos com showBarcode) */
+  codigoBarras1: string;
 
   saveLayout: () => Promise<void>;
   saveLayoutDebounced: () => void;
@@ -1301,7 +1308,7 @@ export const useStore = create<AppState>()(
           } as any;
           const newLayouts = [...state.layouts];
           if (newLayouts[state.activeLayoutIndex]) newLayouts[state.activeLayoutIndex] = { ...newLayouts[state.activeLayoutIndex], ...newState };
-          return { ...newState, layouts: newLayouts };
+          return { ...newState, layouts: newLayouts, ...(slot === 1 ? { codigoBarras1: String(product.barcode || '').trim() } : {}) };
         });
         get().saveLayout();
       },
@@ -1441,6 +1448,7 @@ export const useStore = create<AppState>()(
       isPrinting: false,
       setPrinting: (isPrinting) => set({ isPrinting }),
       isSingleProduct: false,
+      codigoBarras1: '',
       setSingleProduct: (isSingleProduct) => {
         set((state) => {
           const newLayouts = [...state.layouts];

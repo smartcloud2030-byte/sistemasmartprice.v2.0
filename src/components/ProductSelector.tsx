@@ -224,7 +224,7 @@ const ProductSelector: React.FC<{
         showSingleProductControl={showSingleProductControl}
       />
 
-      {!isSingleProduct && (
+      {!isSingleProduct && !layouts[activeLayoutIndex]?.umProduto && (
         <>
           <div className="h-px bg-zinc-200 dark:bg-zinc-800" />
 
@@ -322,7 +322,8 @@ const ProductSlot = ({
 }) => {
   const { isSingleProduct, setSingleProduct } = useStore();
 
-  const slotLabel = slot === 1 ? 'Superior' : slot === 2 ? 'Central' : 'Inferior';
+  const umProduto = !!layouts?.[activeLayoutIndex ?? 0]?.umProduto;
+  const slotLabel = umProduto ? '' : slot === 1 ? 'Superior' : slot === 2 ? 'Central' : 'Inferior';
 
   return (
     <div className="space-y-4 p-4 bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800">

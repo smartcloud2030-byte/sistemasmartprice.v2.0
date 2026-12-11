@@ -5,6 +5,7 @@ import { useStore, isThreeProduct } from '../store';
 import useImage from 'use-image';
 import { getProxyUrl } from '../lib/utils';
 import Konva from 'konva';
+import JsBarcode from 'jsbarcode';
 import { ajustarCaixasTravadas, CaixaTexto } from '../lib/travaTexto';
 
 const A4_WIDTH = 794; // 210mm at 96dpi
@@ -31,9 +32,24 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
     orientation,
     optionalText1, optionalText2, optionalText3, setOptionalText,
     customTexts,
-    isSingleProduct
+    isSingleProduct,
+    codigoBarras1
   } = useStore();
   const activeLayout = layouts[activeLayoutIndex];
+
+  // Código de barras do produto escolhido, desenhado num <canvas> pelo JsBarcode
+  // e colocado no canto da plaquinha (só nos modelos com showBarcode — varejo).
+  const barcodeCanvas = React.useMemo(() => {
+    const codigo = (codigoBarras1 || '').replace(/\D/g, '');
+    if (!activeLayout?.showBarcode || codigo.length < 6) return null;
+    const formato = codigo.length === 13 ? 'EAN13' : codigo.length === 8 ? 'EAN8' : codigo.length === 12 ? 'UPC' : 'CODE128';
+    const tentar = (fmt: string) => {
+      const c = document.createElement('canvas');
+      JsBarcode(c, codigo, { format: fmt, width: 3, height: 90, fontSize: 26, margin: 10, background: '#ffffff', lineColor: '#000000', displayValue: true });
+      return c;
+    };
+    try { return tentar(formato); } catch { try { return tentar('CODE128'); } catch { return null; } }
+  }, [codigoBarras1, activeLayout?.showBarcode]);
   const stageRef = useRef<any>(null);
   const productImg1Ref = useRef<any>(null);
   const productImg2Ref = useRef<any>(null);
@@ -668,6 +684,20 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
             {renderProduct(1)}
             {renderProduct(2)}
             {renderProduct(3)}
+
+            {barcodeCanvas && (() => {
+              const pos = activeLayout?.barcodePos || { x: currentWidth - 200, y: currentHeight - 90, width: 180, height: 70 };
+              return (
+                <KonvaImage
+                  image={barcodeCanvas}
+                  x={pos.x}
+                  y={pos.y}
+                  width={pos.width}
+                  height={pos.height}
+                  listening={false}
+                />
+              );
+            })()}
 
             {/* Optional Text */}
             <>
