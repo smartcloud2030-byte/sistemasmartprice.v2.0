@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Barcode, Loader2, Plus, Search, Trash2, ImageOff, RefreshCw, Upload, Check, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../lib/utils';
-import { RAMOS_PRODUTO, type RamoProduto } from '../lib/ramo';
+import type { RamoProduto } from '../lib/ramo';
 
 /**
  * Importar produtos por código de barras (só admin): cola/sobe até 150
@@ -59,7 +59,7 @@ const json = async (r: Response) => {
 export default function ImportarPorCodigo({ categorias, enviarFoto, onFechar, onCadastrados }: Props) {
   const [texto, setTexto] = useState('');
   const [categoriaPadrao, setCategoriaPadrao] = useState('');
-  const [ramo, setRamo] = useState<RamoProduto>('farmacia');
+  const ramo: RamoProduto = 'ambos';
   const [linhas, setLinhas] = useState<Linha[]>(() => {
     try {
       const salvo = JSON.parse(localStorage.getItem(CHAVE) || 'null');
@@ -300,9 +300,6 @@ export default function ImportarPorCodigo({ categorias, enviarFoto, onFechar, on
             <select value={categoriaPadrao} onChange={(e) => setCategoriaPadrao(e.target.value)} className={inputCls}>
               <option value="">Categoria (pode mudar depois)</option>
               {categorias.map((c) => <option key={c} value={c}>{c.replace(/-/g, ' ').toUpperCase()}</option>)}
-            </select>
-            <select value={ramo} onChange={(e) => setRamo(e.target.value as RamoProduto)} className={inputCls} title="Ramo dos produtos importados">
-              {RAMOS_PRODUTO.map((r) => <option key={r.valor} value={r.valor}>Ramo: {r.rotulo}</option>)}
             </select>
             <div className="flex gap-2">
               <label className="flex-1 cursor-pointer text-center px-3 py-1.5 border border-zinc-300 dark:border-zinc-700 rounded text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800">
