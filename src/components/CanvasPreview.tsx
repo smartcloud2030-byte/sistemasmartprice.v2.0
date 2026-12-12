@@ -730,6 +730,9 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
                   <Text text="R$" x={0} y={fs * 0.5} fontSize={rs} fill={t.color} fontFamily={familia} />
                   <Text text={m[1]} x={wR + gap} y={0} fontSize={fs} fill={t.color} fontFamily={familia} />
                   <Text text={',' + m[2]} x={wR + gap + wI} y={fs * 0.06} fontSize={cs} fill={t.color} fontFamily={familia} />
+                  {t.unidade && (
+                    <Text text={t.unidade} x={wR + gap + wI + fs * 0.12} y={fs * 0.06 + cs + fs * 0.02} fontSize={fs * 0.13} fill={t.color} fontFamily={familia} />
+                  )}
                 </Group>
               );
             })}

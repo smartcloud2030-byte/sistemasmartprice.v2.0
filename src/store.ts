@@ -153,6 +153,8 @@ export interface TextoExtra {
   align?: 'left' | 'center' | 'right';
   /** desenha como preço de encarte (R$ pequeno, centavos no alto) */
   preco?: boolean;
+  /** unidade pequena embaixo dos centavos (ex.: 'un') */
+  unidade?: string;
 }
 
 export interface OptionalTextSettings {
