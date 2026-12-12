@@ -355,6 +355,17 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
             fontStyle={fontStyle}
             fontFamily={fontFamily}
           />
+          {activeLayout?.priceUnit && (
+            <Text
+              text={activeLayout.priceUnit}
+              x={mainX + mainWidth + el.fontSize * 0.12}
+              y={el.fontSize * 0.06 + centsSize + el.fontSize * 0.02}
+              fontSize={el.fontSize * 0.13}
+              fill={el.color}
+              fontStyle={fontStyle}
+              fontFamily={fontFamily}
+            />
+          )}
         </Group>
       );
     }
@@ -640,11 +651,6 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
           }}
         >
           <Layer>
-            {/* Faixas coloridas (varejo): ficam atrás do fundo, que é transparente nelas */}
-            {(activeLayout?.faixasCor || []).map((f) => (
-              <Rect key={`faixa-${f.id}`} x={f.x} y={f.y} width={f.width} height={f.height} fill={f.cor} listening={false} />
-            ))}
-
             {/* Background */}
             {displayedBg?.img && (
               <KonvaImage

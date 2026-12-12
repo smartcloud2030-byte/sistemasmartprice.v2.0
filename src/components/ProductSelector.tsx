@@ -25,8 +25,7 @@ const ProductSelector: React.FC<{
     productImage3, setElement,
     layouts, activeLayoutIndex,
     optionalText1, optionalText2, optionalText3, setOptionalText,
-    isSingleProduct, showOptionalTextControl, showSingleProductControl,
-    setFaixaCor
+    isSingleProduct, showOptionalTextControl, showSingleProductControl
   } = useStore();
 
   const currentLayoutName = layouts[activeLayoutIndex]?.name || '';
@@ -84,38 +83,6 @@ const ProductSelector: React.FC<{
         >
           {r === 'farmacia' ? 'Farmácia (com foto)' : 'Varejo (sem foto)'}
         </button>
-      ))}
-    </div>
-  ) : null;
-
-  const faixas = layouts[activeLayoutIndex]?.faixasCor || [];
-  const CORES_FAIXA = ['#e8343d', '#d7141a', '#f28c00', '#ffd200', '#0a7d3b', '#0047bb', '#5b2a86', '#141414'];
-  const seletorCores = faixas.length > 0 ? (
-    <div className="space-y-3 p-4 bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800">
-      <h3 className="text-sm font-semibold text-blue-600 dark:text-blue-400">Cores das faixas</h3>
-      {faixas.map((f) => (
-        <div key={f.id} className="space-y-1.5">
-          <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">{f.nome}</div>
-          <div className="flex flex-wrap items-center gap-2">
-            {CORES_FAIXA.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setFaixaCor(f.id, c)}
-                aria-label={`Cor ${c}`}
-                className={`w-8 h-8 rounded-md border-2 ${f.cor.toLowerCase() === c ? 'border-blue-500 ring-2 ring-blue-500/40' : 'border-zinc-300 dark:border-zinc-700'}`}
-                style={{ backgroundColor: c }}
-              />
-            ))}
-            <input
-              type="color"
-              value={f.cor}
-              onChange={(e) => setFaixaCor(f.id, e.target.value)}
-              aria-label={`Outra cor para ${f.nome}`}
-              className="w-8 h-8 p-0 border border-zinc-300 dark:border-zinc-700 rounded-md bg-transparent cursor-pointer"
-            />
-          </div>
-        </div>
       ))}
     </div>
   ) : null;
@@ -236,7 +203,6 @@ const ProductSelector: React.FC<{
   return (
     <div className="p-4 space-y-5">
       {seletorRamo}
-      {seletorCores}
       <ProductSlot
         slot={1}
         searchTerm={searchTerm1}
