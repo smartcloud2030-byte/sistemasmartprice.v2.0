@@ -130,9 +130,22 @@ export interface Layout {
   // Desenha o código de barras do produto escolhido no canto da plaquinha.
   showBarcode?: boolean;
   barcodePos?: { x: number; y: number; width: number; height: number };
+  // Faixas coloridas do modelo (varejo): desenhadas atrás do fundo, que tem
+  // essas áreas transparentes. A loja troca a cor na aba Selecionar.
+  faixasCor?: FaixaCor[];
   optionalText1?: OptionalTextSettings;
   optionalText2?: OptionalTextSettings;
   optionalText3?: OptionalTextSettings;
+}
+
+export interface FaixaCor {
+  id: string;
+  nome: string;
+  cor: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface OptionalTextSettings {
@@ -311,6 +324,8 @@ interface AppState {
   selectProduct: (slot: 1 | 2 | 3, product: Product) => void;
   /** código de barras do produto escolhido no slot 1 (vai no canto dos modelos com showBarcode) */
   codigoBarras1: string;
+  /** troca a cor de uma faixa do modelo ativo (modelos com faixasCor) */
+  setFaixaCor: (id: string, cor: string) => void;
 
   saveLayout: () => Promise<void>;
   saveLayoutDebounced: () => void;
@@ -1449,6 +1464,16 @@ export const useStore = create<AppState>()(
       setPrinting: (isPrinting) => set({ isPrinting }),
       isSingleProduct: false,
       codigoBarras1: '',
+      setFaixaCor: (id, cor) => {
+        set((state) => {
+          const atual = state.layouts[state.activeLayoutIndex];
+          if (!atual?.faixasCor) return {};
+          const newLayouts = [...state.layouts];
+          newLayouts[state.activeLayoutIndex] = { ...atual, faixasCor: atual.faixasCor.map((f) => (f.id === id ? { ...f, cor } : f)) };
+          return { layouts: newLayouts };
+        });
+        if (get().userRole === 'admin') get().saveLayoutDebounced();
+      },
       setSingleProduct: (isSingleProduct) => {
         set((state) => {
           const newLayouts = [...state.layouts];
