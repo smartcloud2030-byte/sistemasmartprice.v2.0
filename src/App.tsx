@@ -12,6 +12,7 @@ import LayoutManagerModal from './components/LayoutManagerModal';
 import AnnouncementManager from './components/AnnouncementManager';
 import UserAnnouncementModal from './components/UserAnnouncementModal';
 import SupportChat from './components/SupportChat';
+import FimDaRolagem from './components/FimDaRolagem';
 import SmartHelpDashboard from './components/SmartHelpDashboard';
 import MonitoringDashboard from './components/MonitoringDashboard';
 import LayoutSelectorModal from './components/LayoutSelectorModal';
@@ -1427,6 +1428,8 @@ export default function App() {
       <ErrorBoundary>
         <SupportChat />
       </ErrorBoundary>
+
+      <FimDaRolagem />
 
       {/* User Announcement Modal */}
       {pendingAnnouncements.length > 0 && (
