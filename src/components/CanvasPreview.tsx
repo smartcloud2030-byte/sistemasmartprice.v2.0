@@ -46,7 +46,7 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
     const formato = codigo.length === 13 ? 'EAN13' : codigo.length === 8 ? 'EAN8' : codigo.length === 12 ? 'UPC' : 'CODE128';
     const tentar = (fmt: string) => {
       const c = document.createElement('canvas');
-      JsBarcode(c, codigo, { format: fmt, width: 3, height: 90, fontSize: 26, margin: 10, background: '#ffffff', lineColor: '#000000', displayValue: true });
+      JsBarcode(c, codigo, { format: fmt, width: 3, height: 90, fontSize: 24, margin: 4, background: 'transparent', lineColor: '#2b2b2b', displayValue: true });
       return c;
     };
     try { return tentar(formato); } catch { try { return tentar('CODE128'); } catch { return null; } }
@@ -710,6 +710,29 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
                 />
               );
             })()}
+
+            {(activeLayout?.textosExtras || []).map((t) => {
+              const familia = t.fontFamily || 'Anton';
+              const m = t.preco ? String(t.texto || '').replace(/^\s*R\$\s*/i, '').trim().match(/^(\d+)[,.](\d{1,2})$/) : null;
+              if (!m) {
+                return (
+                  <Text key={`extra-${t.id}`} text={t.texto} x={t.x} y={t.y} width={t.width} align={t.align || 'center'}
+                    fontSize={t.fontSize} fill={t.color} fontFamily={familia} listening={false} />
+                );
+              }
+              const fs = t.fontSize, rs = fs * 0.25, cs = fs * 0.45;
+              const medir = (txt: string, tam: number) => new Konva.Text({ text: txt, fontSize: tam, fontFamily: familia }).width();
+              const wR = medir('R$', rs), wI = medir(m[1], fs), wC = medir(',' + m[2], cs), gap = fs * 0.06;
+              const total = wR + gap + wI + wC;
+              const x0 = t.x + ((t.align || 'center') === 'left' ? 0 : (t.align === 'right' ? t.width - total : (t.width - total) / 2));
+              return (
+                <Group key={`extra-${t.id}`} x={x0} y={t.y} listening={false}>
+                  <Text text="R$" x={0} y={fs * 0.5} fontSize={rs} fill={t.color} fontFamily={familia} />
+                  <Text text={m[1]} x={wR + gap} y={0} fontSize={fs} fill={t.color} fontFamily={familia} />
+                  <Text text={',' + m[2]} x={wR + gap + wI} y={fs * 0.06} fontSize={cs} fill={t.color} fontFamily={familia} />
+                </Group>
+              );
+            })}
 
             {/* Optional Text */}
             <>

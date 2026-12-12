@@ -132,9 +132,27 @@ export interface Layout {
   // Desenha o código de barras do produto escolhido no canto da plaquinha.
   showBarcode?: boolean;
   barcodePos?: { x: number; y: number; width: number; height: number };
+  // Textos que a loja edita na aba Selecionar (varejo), ex.: quantidade e 2º preço.
+  // Ficam só na plaquinha da sessão (não alteram o modelo pra outras lojas).
+  textosExtras?: TextoExtra[];
   optionalText1?: OptionalTextSettings;
   optionalText2?: OptionalTextSettings;
   optionalText3?: OptionalTextSettings;
+}
+
+export interface TextoExtra {
+  id: string;
+  rotulo: string;
+  texto: string;
+  x: number;
+  y: number;
+  width: number;
+  fontSize: number;
+  color: string;
+  fontFamily?: string;
+  align?: 'left' | 'center' | 'right';
+  /** desenha como preço de encarte (R$ pequeno, centavos no alto) */
+  preco?: boolean;
 }
 
 export interface OptionalTextSettings {
@@ -316,6 +334,8 @@ interface AppState {
   selectProduct: (slot: 1 | 2 | 3, product: Product) => void;
   /** código de barras do produto escolhido no slot 1 (vai no canto dos modelos com showBarcode) */
   codigoBarras1: string;
+  /** troca o texto de um textoExtra do modelo ativo */
+  setTextoExtra: (id: string, texto: string) => void;
 
   saveLayout: () => Promise<void>;
   saveLayoutDebounced: () => void;
@@ -1456,6 +1476,16 @@ export const useStore = create<AppState>()(
       setPrinting: (isPrinting) => set({ isPrinting }),
       isSingleProduct: false,
       codigoBarras1: '',
+      setTextoExtra: (id, texto) => {
+        set((state) => {
+          const atual = state.layouts[state.activeLayoutIndex];
+          if (!atual?.textosExtras) return {};
+          const newLayouts = [...state.layouts];
+          newLayouts[state.activeLayoutIndex] = { ...atual, textosExtras: atual.textosExtras.map((t) => (t.id === id ? { ...t, texto } : t)) };
+          return { layouts: newLayouts };
+        });
+        if (get().userRole === 'admin') get().saveLayoutDebounced();
+      },
       setSingleProduct: (isSingleProduct) => {
         set((state) => {
           const newLayouts = [...state.layouts];

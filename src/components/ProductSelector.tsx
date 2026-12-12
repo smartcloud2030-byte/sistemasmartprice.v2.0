@@ -26,7 +26,8 @@ const ProductSelector: React.FC<{
     layouts, activeLayoutIndex,
     optionalText1, optionalText2, optionalText3, setOptionalText,
     isSingleProduct, showOptionalTextControl, showSingleProductControl,
-    mostrarCodigoBarras, setMostrarCodigoBarras
+    mostrarCodigoBarras, setMostrarCodigoBarras,
+    setTextoExtra
   } = useStore();
 
   const currentLayoutName = layouts[activeLayoutIndex]?.name || '';
@@ -84,6 +85,24 @@ const ProductSelector: React.FC<{
         >
           {r === 'farmacia' ? 'Farmácia (com foto)' : 'Varejo (sem foto)'}
         </button>
+      ))}
+    </div>
+  ) : null;
+
+  const textosExtras = layouts[activeLayoutIndex]?.textosExtras || [];
+  const camposExtras = textosExtras.length > 0 ? (
+    <div className="space-y-3 p-4 bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800">
+      <h3 className="text-sm font-semibold text-blue-600 dark:text-blue-400">Textos da plaquinha</h3>
+      {textosExtras.map((t) => (
+        <div key={t.id} className="space-y-1">
+          <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400">{t.rotulo}</label>
+          <input
+            type="text"
+            className="w-full px-3 py-2 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none text-black dark:text-white"
+            value={t.texto}
+            onChange={(e) => setTextoExtra(t.id, e.target.value)}
+          />
+        </div>
       ))}
     </div>
   ) : null;
@@ -204,6 +223,7 @@ const ProductSelector: React.FC<{
   return (
     <div className="p-4 space-y-5">
       {seletorRamo}
+      {camposExtras}
       <ProductSlot
         slot={1}
         searchTerm={searchTerm1}
