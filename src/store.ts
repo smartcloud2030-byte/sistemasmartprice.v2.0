@@ -123,6 +123,8 @@ export interface Layout {
   showOptionalTextControl?: boolean;
   // Estilo do preço na plaquinha: 'padrao' (R$: 4,49 cada) ou 'encarte' (inteiro grande, centavos pequenos no alto).
   priceStyle?: 'padrao' | 'encarte';
+  /** unidade pequena embaixo dos centavos no preço estilo encarte (ex.: 'un') */
+  priceUnit?: string;
   // Trava: ninguém arrasta nome/subtítulo/descrição/preço e a fonte se ajusta pra não cortar nem sobrepor.
   textLock?: boolean;
   // Modelo de 1 produto só (varejo): a busca não mostra "Superior/Central/Inferior".
