@@ -359,7 +359,12 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
           {activeLayout?.priceUnit && (
             <Text
               text={activeLayout.priceUnit}
-              x={mainX + mainWidth + el.fontSize * 0.12}
+              x={(() => {
+                // centraliza o "un" embaixo dos centavos (sem encostar na vírgula)
+                const ini = mainX + mainWidth + el.fontSize * 0.02 + measureTextWidth(',', centsSize, fontFamily, fontStyle);
+                const larg = measureTextWidth(String(cents), centsSize, fontFamily, fontStyle);
+                return ini + (larg - measureTextWidth(activeLayout.priceUnit || '', el.fontSize * 0.13, fontFamily, fontStyle)) / 2;
+              })()}
               y={el.fontSize * 0.06 + centsSize + el.fontSize * 0.02}
               fontSize={el.fontSize * 0.13}
               fill={el.color}
@@ -731,7 +736,7 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
                   <Text text={m[1]} x={wR + gap} y={0} fontSize={fs} fill={t.color} fontFamily={familia} />
                   <Text text={',' + m[2]} x={wR + gap + wI} y={fs * 0.06} fontSize={cs} fill={t.color} fontFamily={familia} />
                   {t.unidade && (
-                    <Text text={t.unidade} x={wR + gap + wI + fs * 0.12} y={fs * 0.06 + cs + fs * 0.02} fontSize={fs * 0.13} fill={t.color} fontFamily={familia} />
+                    <Text text={t.unidade} x={wR + gap + wI + medir(',', cs) + (medir(m[2], cs) - medir(t.unidade, fs * 0.13)) / 2} y={fs * 0.06 + cs + fs * 0.02} fontSize={fs * 0.13} fill={t.color} fontFamily={familia} />
                   )}
                 </Group>
               );
