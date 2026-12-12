@@ -216,6 +216,9 @@ export interface SavedPlaquinha {
 
 interface AppState {
   theme: 'light' | 'dark';
+  /** mostra o código de barras nos modelos que têm (varejo). Desligado por padrão; fica salvo no navegador. */
+  mostrarCodigoBarras: boolean;
+  setMostrarCodigoBarras: (v: boolean) => void;
   toggleTheme: () => void;
 
   background: {
@@ -759,6 +762,8 @@ export const useStore = create<AppState>()(
   persist(
     (set, get) => ({
       theme: 'dark',
+      mostrarCodigoBarras: false,
+      setMostrarCodigoBarras: (v) => set({ mostrarCodigoBarras: v }),
       toggleTheme: () => set((state) => ({ theme: state.theme === 'light' ? 'dark' : 'light' })),
 
       activeLayoutIndex: 0,
@@ -2001,6 +2006,7 @@ export const useStore = create<AppState>()(
       storage: armazenamentoPersist(),
       partialize: (state) => ({
         theme: state.theme,
+        mostrarCodigoBarras: state.mostrarCodigoBarras,
         orientation: state.orientation,
         background: state.background,
         productImage1: state.productImage1,

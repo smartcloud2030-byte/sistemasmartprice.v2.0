@@ -25,7 +25,8 @@ const ProductSelector: React.FC<{
     productImage3, setElement,
     layouts, activeLayoutIndex,
     optionalText1, optionalText2, optionalText3, setOptionalText,
-    isSingleProduct, showOptionalTextControl, showSingleProductControl
+    isSingleProduct, showOptionalTextControl, showSingleProductControl,
+    mostrarCodigoBarras, setMostrarCodigoBarras
   } = useStore();
 
   const currentLayoutName = layouts[activeLayoutIndex]?.name || '';
@@ -223,6 +224,18 @@ const ProductSelector: React.FC<{
         showOptionalTextControl={showOptionalTextControl}
         showSingleProductControl={showSingleProductControl}
       />
+
+      {layouts[activeLayoutIndex]?.showBarcode && (
+        <label className="flex items-center justify-between gap-3 px-1 cursor-pointer select-none">
+          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Mostrar código de barras</span>
+          <input
+            type="checkbox"
+            className="h-5 w-5 accent-blue-600 cursor-pointer"
+            checked={mostrarCodigoBarras}
+            onChange={(e) => setMostrarCodigoBarras(e.target.checked)}
+          />
+        </label>
+      )}
 
       {!isSingleProduct && !layouts[activeLayoutIndex]?.umProduto && (
         <>

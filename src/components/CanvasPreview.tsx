@@ -33,7 +33,8 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
     optionalText1, optionalText2, optionalText3, setOptionalText,
     customTexts,
     isSingleProduct,
-    codigoBarras1
+    codigoBarras1,
+    mostrarCodigoBarras
   } = useStore();
   const activeLayout = layouts[activeLayoutIndex];
 
@@ -41,7 +42,7 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
   // e colocado no canto da plaquinha (só nos modelos com showBarcode — varejo).
   const barcodeCanvas = React.useMemo(() => {
     const codigo = (codigoBarras1 || '').replace(/\D/g, '');
-    if (!activeLayout?.showBarcode || codigo.length < 6) return null;
+    if (!activeLayout?.showBarcode || !mostrarCodigoBarras || codigo.length < 6) return null;
     const formato = codigo.length === 13 ? 'EAN13' : codigo.length === 8 ? 'EAN8' : codigo.length === 12 ? 'UPC' : 'CODE128';
     const tentar = (fmt: string) => {
       const c = document.createElement('canvas');
@@ -49,7 +50,7 @@ const CanvasPreview = ({ id = "placa", registerExport = true }: { id?: string; r
       return c;
     };
     try { return tentar(formato); } catch { try { return tentar('CODE128'); } catch { return null; } }
-  }, [codigoBarras1, activeLayout?.showBarcode]);
+  }, [codigoBarras1, activeLayout?.showBarcode, mostrarCodigoBarras]);
   const stageRef = useRef<any>(null);
   const productImg1Ref = useRef<any>(null);
   const productImg2Ref = useRef<any>(null);
