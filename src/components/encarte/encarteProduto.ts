@@ -934,9 +934,10 @@ export const formatarPreco = (n: number) =>
   n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /**
- * Liga o "Leve N, Pague R$ valor" em todos os produtos: N = valor ÷ preço
- * unitário (arredondado). Produto cujo preço já passa do valor (N < 2), sem
- * preço ou oculto fica como está. O preço unitário é guardado pra voltar.
+ * Liga o "Leve N, Pague R$ valor" em todos os produtos (menos os ocultos):
+ * N = valor ÷ preço unitário (arredondado), no mínimo 1 — produto caro ou
+ * sem preço entra como "Leve 1" e a loja ajusta o N em Detalhes (pedido do
+ * José, 14/12). O preço unitário é guardado pra voltar.
  */
 /** Tamanho do preço deste produto: o escolhido no slider ou, sem escolha, 75% no Leve e Pague (o selo é grande). */
 export function escalaPrecoDe(p: Pick<EncarteProduto, 'escalaPreco' | 'leve'>): number {
@@ -948,9 +949,7 @@ export function aplicarLevePague(produtos: EncarteProduto[], valor: number): { p
   const lista = produtos.map((p) => {
     if (p.oculto) return p;
     const unit = precoNumero(p.precoAntesLeve ?? p.precoOferta);
-    if (!unit) return p;
-    const n = Math.round(valor / unit);
-    if (n < 2) return p;
+    const n = unit ? Math.min(99, Math.max(1, Math.round(valor / unit))) : 1;
     aplicados++;
     return { ...p, leve: n, precoAntesLeve: p.precoAntesLeve ?? p.precoOferta, precoOferta: formatarPreco(valor) };
   });

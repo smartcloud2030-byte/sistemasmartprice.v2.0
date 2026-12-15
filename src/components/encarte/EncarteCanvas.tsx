@@ -2909,7 +2909,7 @@ export default function EncarteCanvas({
                     const n = onLevePague(valor);
                     setLeveAberto(false);
                     if (n) toast.success(`Leve e Pague R$ ${valor.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} em ${n} produto${n > 1 ? 's' : ''}.`, { description: 'A quantidade de cada um sai do preço unitário. Ajuste em Detalhes. Ctrl+Z desfaz.' });
-                    else toast.error('Nenhum produto com preço menor que esse valor.');
+                    else toast.error('Nenhum produto no encarte.');
                   };
                   return (
                     <>
@@ -2953,7 +2953,7 @@ export default function EncarteCanvas({
                         Tirar Leve e Pague
                       </button>
                       <p className="px-3.5 pb-2.5 pt-1 text-[10px] text-zinc-500">
-                        Vale pra todas as páginas. Ex.: produto de R$ 2,00 vira "LEVE 5 · Pague R$ 10,00".
+                        Vale pra todas as páginas. Ex.: produto de R$ 2,00 vira "LEVE 5 · Pague R$ 10,00". Produto caro ou sem preço entra como "LEVE 1" — ajuste em Detalhes.
                       </p>
                     </>
                   );
