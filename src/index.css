@@ -13,6 +13,10 @@
   body {
     @apply font-sans antialiased;
   }
+  /* sem o "elástico" do navegador ao puxar além do fim/topo (pedido do José) */
+  html, body, * {
+    overscroll-behavior-y: none;
+  }
 }
 
 /* Barra de rolagem discreta — usada via a classe .custom-scrollbar */
