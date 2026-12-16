@@ -1,8 +1,8 @@
 // ─────────────────────────────────────────
-// boletoAsaas.ts — Cobrança por boleto (Asaas) antes da nota fiscal.
-// Fluxo: no dia agendado o SmartPrice gera o boleto e manda pro cliente. Quando
-// o Asaas avisa que foi pago (webhook em payments.ts), a nota daquele boleto é
-// emitida e enviada sozinha (notaFiscal.ts → aoPagarBoleto).
+// boletoAsaas.ts — Cobrança por boleto (Asaas) junto da nota fiscal.
+// Fluxo: no dia agendado o SmartPrice gera o boleto, emite a nota e manda os
+// dois no mesmo e-mail. Quando o Asaas avisa que foi pago (webhook em
+// payments.ts), só dá baixa (notaFiscal.ts → aoPagarBoleto).
 // ─────────────────────────────────────────
 import { Pool } from 'pg';
 import { asaas, asaasConfigurado } from './lib/asaas';
@@ -192,7 +192,7 @@ export async function anexosEHtmlDosBoletos(boletos: BoletoAsaas[]) {
 export async function atualizarStatusBoleto(paymentId: string, evento: string, payment: any): Promise<BoletoAsaas | null> {
   if (evento === 'PAYMENT_RECEIVED' || evento === 'PAYMENT_CONFIRMED' || evento === 'PAYMENT_RECEIVED_IN_CASH') {
     const r = await pool.query(
-      `UPDATE boletos_asaas SET status = 'pago', pago_em = NOW(), notas_status = 'emitindo'
+      `UPDATE boletos_asaas SET status = 'pago', pago_em = NOW()
        WHERE payment_id = $1 AND status <> 'pago' RETURNING *`,
       [paymentId]
     );

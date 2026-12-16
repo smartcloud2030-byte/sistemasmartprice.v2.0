@@ -49,11 +49,12 @@ function situacaoBoleto(b: BoletoDoLote): { texto: string; cor: string } {
     const quando = b.pagoEm ? ` em ${new Date(b.pagoEm).toLocaleDateString('pt-BR')}` : '';
     if (b.notasStatus === 'enviada') return { texto: `Pago${quando} · nota enviada`, cor: 'text-emerald-600' };
     if (b.notasStatus === 'erro') return { texto: `Pago${quando} · nota NÃO saiu`, cor: 'text-red-600' };
-    return { texto: `Pago${quando} · emitindo a nota…`, cor: 'text-emerald-600' };
+    return { texto: `Pago${quando} · nota não enviada`, cor: 'text-red-600' };
   }
-  if (b.status === 'vencido') return { texto: 'Vencido, não pago', cor: 'text-red-600' };
+  const nota = b.notasStatus === 'enviada' ? ' · nota enviada' : b.notasStatus === 'emitindo' ? ' · emitindo a nota…' : b.notasStatus === 'erro' ? ' · nota NÃO saiu' : ' · sem nota';
+  if (b.status === 'vencido') return { texto: `Vencido, não pago${nota}`, cor: 'text-red-600' };
   if (b.status === 'cancelado') return { texto: 'Cancelado', cor: 'text-zinc-400' };
-  return { texto: 'Aguardando pagamento', cor: 'text-amber-600' };
+  return { texto: `Aguardando pagamento${nota}`, cor: 'text-amber-600' };
 }
 
 const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -106,6 +107,12 @@ export default function NotaFiscalAgendamentos({ onMudou }: { onMudou: () => voi
     acao(`bol-${b.id}`, () => fetch(`/api/notafiscal/boletos/${b.id}/emitir-nota`, { method: 'POST', headers: AUTH_HEADERS, body: '{}' }),
       'Emitindo a nota de novo — você recebe o aviso por e-mail.');
 
+  const emitirNotasDoLote = (lote: Lote) => {
+    if (!window.confirm(`Emitir agora as notas fiscais dos boletos de ${lote.nome} e mandar pro cliente (${lote.email_cliente})?`)) return;
+    acao(`lote-${lote.id}`, () => fetch(`/api/notafiscal/lotes/${lote.id}/emitir-notas`, { method: 'POST', headers: AUTH_HEADERS, body: '{}' }),
+      'Emitindo as notas — você recebe o aviso por e-mail quando forem enviadas.');
+  };
+
   const remover = (ag: Agendamento) =>
     acao(`ag-${ag.id}`, () => fetch(`/api/notafiscal/agendamentos/${ag.id}`, { method: 'DELETE', headers: AUTH_HEADERS }),
       'Agendamento removido.');
@@ -130,6 +137,15 @@ export default function NotaFiscalAgendamentos({ onMudou }: { onMudou: () => voi
               {lote.status === 'enviado' && lote.enviado_em && ` · enviado ${new Date(lote.enviado_em).toLocaleDateString('pt-BR')} para ${lote.email_cliente}`}
             </p>
           </div>
+          {lote.status === 'aguardando_pagamento' && (lote.boletos || []).some((b) => b.status !== 'cancelado' && !b.notasStatus) && (
+            <button
+              onClick={() => emitirNotasDoLote(lote)}
+              disabled={ocupado === `lote-${lote.id}`}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-colors disabled:opacity-60 flex-shrink-0"
+            >
+              {ocupado === `lote-${lote.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />} Emitir e enviar notas
+            </button>
+          )}
           {lote.notas.length > 0 && (
             <div className="flex items-center gap-2 flex-shrink-0">
               <button
@@ -166,7 +182,7 @@ export default function NotaFiscalAgendamentos({ onMudou }: { onMudou: () => voi
                     <ExternalLink className="w-3.5 h-3.5 text-zinc-500" />
                   </button>
                 )}
-                {b.status === 'pago' && b.notasStatus === 'erro' && (
+                {b.status !== 'cancelado' && b.notasStatus === 'erro' && (
                   <button onClick={() => reemitirNota(b)} disabled={ocupado === `bol-${b.id}`} title="Emitir a nota de novo" className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-600 text-emerald-600 text-[10px] font-black uppercase tracking-widest disabled:opacity-50">
                     {ocupado === `bol-${b.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />} Emitir nota
                   </button>

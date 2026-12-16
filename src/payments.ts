@@ -178,7 +178,7 @@ router.post('/webhook/asaas', async (req: Request, res: Response) => {
 
   try {
     const { event, payment } = req.body || {};
-    // Boleto da mensalidade (SmartPrice → nota fiscal): ao pagar, emite e manda a nota.
+    // Boleto da mensalidade (SmartPrice): ao pagar, dá baixa (a nota já foi junto).
     if (payment?.id) {
       const pago = await atualizarStatusBoleto(payment.id, event, payment).catch((e) => { console.error('[payments] boleto webhook:', e); return null; });
       if (pago) setImmediate(() => { aoPagarBoleto(pago).catch((e) => console.error('[payments] nota do boleto pago:', e)); });

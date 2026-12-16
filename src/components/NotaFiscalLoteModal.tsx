@@ -359,7 +359,7 @@ export default function NotaFiscalLoteModal({ onClose, onEmitted }: Props) {
       setAgendamentos((atual) => [...atual.filter((a) => a.chave !== data.chave), data]);
       onEmitted();
       toast.success(data.boleto
-        ? `Agendado: todo dia ${data.dia} às 10h sai o boleto (vence dia ${data.boleto_dia_venc}). A nota vai sozinha quando ele for pago.`
+        ? `Agendado: todo dia ${data.dia} às 10h sai o boleto (vence dia ${data.boleto_dia_venc}). A nota fiscal vai junto no mesmo e-mail.`
         : `Agendado: todo dia ${data.dia} às 10h. Você confere antes de ir pro cliente.`);
     } catch (err: any) {
       setErroGeral(err.message || 'Erro ao agendar.');
@@ -538,7 +538,7 @@ export default function NotaFiscalLoteModal({ onClose, onEmitted }: Props) {
                   <label className="flex items-start gap-2 text-black dark:text-white cursor-pointer select-none">
                     <input type="checkbox" checked={comBoleto} onChange={(e) => setComBoleto(e.target.checked)} className="w-4 h-4 mt-0.5 accent-emerald-600" />
                     <span className="text-xs">
-                      <b>Cobrar por boleto antes</b> — no dia escolhido sai o boleto (Asaas) pro e-mail do cliente. A nota fiscal é emitida e enviada sozinha quando o boleto for pago.
+                      <b>Cobrar por boleto</b> — no dia escolhido sai o boleto (Asaas) e a nota fiscal juntos, no mesmo e-mail pro cliente.
                     </span>
                   </label>
                   {comBoleto && (
@@ -556,7 +556,7 @@ export default function NotaFiscalLoteModal({ onClose, onEmitted }: Props) {
                   )}
                   <p className="text-[11px] text-zinc-400">
                     {comBoleto
-                      ? `Todo dia ${diaAgendamento}, às 10h, o boleto vai pro cliente (vence no dia ${boletoDiaVenc}; se já passou, no mês seguinte). Quando o Asaas avisar que foi pago, a nota de cada CNPJ é emitida e enviada pro mesmo e-mail — você recebe uma cópia do aviso.`
+                      ? `Todo dia ${diaAgendamento}, às 10h, o boleto vai pro cliente (vence no dia ${boletoDiaVenc}; se já passou, no mês seguinte). A nota de cada CNPJ é emitida na hora e vai junto com o boleto — você recebe uma cópia do aviso.`
                       : 'No dia escolhido, às 10h, o sistema emite estas notas e te manda o ZIP pra conferir. Só vai pro cliente quando você clicar em "Enviar pro cliente" na aba Notas Fiscais.'}
                     {agendamentoAtual && ` Já agendado: todo dia ${agendamentoAtual.dia}${agendamentoAtual.ativo ? '' : ' (pausado)'} — salvar de novo atualiza.`}
                   </p>

@@ -801,8 +801,34 @@ async function avisarAdmin(assunto: string, html: string, anexos: any[] = []) {
 const mesAnoComp = (c: string) => `${c.slice(5)}/${c.slice(0, 4)}`;
 
 // ── Agendamento com boleto ──
-// No dia agendado: gera o boleto no Asaas e manda pro cliente (sem nota).
-// A nota sai sozinha quando o boleto é pago (aoPagarBoleto, via webhook).
+// No dia agendado: gera o boleto no Asaas, emite a nota fiscal e manda os dois
+// juntos pro cliente num e-mail só. O pagamento (webhook) só dá baixa.
+
+/** Emite a nota dos CNPJs de cada boleto que ainda não têm nota. Não manda e-mail. */
+async function emitirNotasDosBoletos(ag: any, competencia: string, boletos: BoletoAsaas[]) {
+  const porBoleto: { boleto: BoletoAsaas; ids: number[]; falhas: { cnpj: string; erro: string }[] }[] = [];
+  for (const b of boletos) {
+    if (b.status === 'cancelado') continue;
+    const jaSaiu = new Set((await notasAutorizadas(b.nota_ids || [])).map((n: any) => n.cnpj_tomador));
+    const pendentes = (b.itens as ItemCobrado[]).filter((i) => !jaSaiu.has(i.cnpj));
+    if (pendentes.length === 0) continue;
+    await pool.query(`UPDATE boletos_asaas SET notas_status = 'emitindo' WHERE id = $1`, [b.id]);
+    const { idsAutorizados, falhas } = await emitirItensDoAgendamento(ag, pendentes, competencia);
+    await marcarNotasDoBoleto(b.id, idsAutorizados, falhas.length ? 'erro' : 'emitida');
+    porBoleto.push({ boleto: b, ids: idsAutorizados, falhas });
+  }
+  return {
+    porBoleto,
+    ids: porBoleto.flatMap((p) => p.ids),
+    falhas: porBoleto.flatMap((p) => p.falhas),
+  };
+}
+
+/** Depois do e-mail ao cliente: marca as notas dos boletos como enviadas. */
+async function marcarNotasEnviadas(porBoleto: { boleto: BoletoAsaas; falhas: unknown[] }[]) {
+  for (const p of porBoleto) if (!p.falhas.length) await pool.query(`UPDATE boletos_asaas SET notas_status = 'enviada' WHERE id = $1`, [p.boleto.id]);
+}
+
 async function cobrarAgendamento(ag: any, competencia: string) {
   const itens = (ag.itens as ItemCobrado[]).map((i) => ({ cnpj: String(i.cnpj), valor: Number(i.valor) }));
   const lote = (await pool.query(
@@ -811,99 +837,122 @@ async function cobrarAgendamento(ag: any, competencia: string) {
     [ag.id, ag.nome, competencia, ag.email_cliente]
   )).rows[0];
 
+  let boletos: BoletoAsaas[];
   try {
     const nomeDe = async (cnpj: string) => (await buscarTomador(cnpj)).dados?.nome || ag.nome;
     const cobrancas = ag.boleto_modo === 'por_cnpj'
       ? await Promise.all(itens.map(async (i) => ({ pagadorNome: await nomeDe(i.cnpj), itens: [i] })))
       : [{ pagadorNome: await nomeDe(itens[0].cnpj), itens }];
-    const boletos = await gerarBoletos({
+    boletos = await gerarBoletos({
       ref: `nfse_lote:${lote.id}`,
       cobrancas,
       vencimento: vencimentoNoDia(Number(ag.boleto_dia_venc) || 10),
       nomeLote: ag.nome,
       email: ag.email_cliente,
     });
+  } catch (err: any) {
+    console.error('[notaFiscal] boleto do agendamento', ag.id, err);
+    const falhas = [{ cnpj: 'boleto', erro: `Boleto não foi gerado: ${err?.message || err}` }];
+    await pool.query(`UPDATE nfse_lotes SET status = 'falhou', falhas = $2 WHERE id = $1`, [lote.id, JSON.stringify(falhas)]);
+    await avisarAdmin(`[ERRO] Boleto de ${ag.nome} — ${mesAnoComp(competencia)}`, `<p>O boleto de <b>${escapeHtml(ag.nome)}</b> não saiu (nem a nota).</p>${listaDeFalhas(falhas)}`);
+    return;
+  }
+
+  // Nota fiscal junto do boleto.
+  let emissao: Awaited<ReturnType<typeof emitirNotasDosBoletos>> = { porBoleto: [], ids: [], falhas: [] };
+  if (NFSE_TOKEN) emissao = await emitirNotasDosBoletos(ag, competencia, boletos);
+  else emissao.falhas.push({ cnpj: 'nota', erro: 'Este servidor não emite nota (sem NFSE_API_TOKEN).' });
+  await pool.query(
+    `UPDATE nfse_lotes SET nota_ids = nota_ids || $2::int[], falhas = $3 WHERE id = $1`,
+    [lote.id, emissao.ids, JSON.stringify(emissao.falhas)]
+  );
+  const notas = await notasAutorizadas(emissao.ids);
+
+  try {
     const { anexos, html } = await anexosEHtmlDosBoletos(boletos);
+    if (notas.length) anexos.push({ filename: nomeDoZip(notas, ag.nome), content: await montarZipDasNotas(notas), contentType: 'application/zip' });
     // Só no assunto: cobra em dezembro a mensalidade de novembro (mês já usado).
     const referencia = mesPorExtenso(mesAnterior(competencia));
     const um = boletos.length === 1;
+    const comNota = notas.length > 0;
     await transporteGmail().sendMail({
       from: `SmartPrice <${process.env.GMAIL_USER}>`,
       to: ag.email_cliente,
-      subject: `${um ? 'Boleto' : 'Boletos'} do sistema SmartPrice — mensalidade de ${referencia}`,
+      subject: `${um ? 'Boleto' : 'Boletos'}${comNota ? ` e nota${notas.length === 1 ? '' : 's'} fiscal${notas.length === 1 ? '' : 'is'}` : ''} do sistema SmartPrice — mensalidade de ${referencia}`,
       html: `
         <p>Olá!</p>
         <p>${um ? 'Segue o boleto referente' : `Seguem os ${boletos.length} boletos referentes`} à mensalidade do sistema <b>SmartPrice</b> (PDF em anexo):</p>
         ${html}
         <p>Se preferir, é só clicar em "pagar online" pra pagar por boleto ou Pix.</p>
-        <p>Assim que o pagamento for confirmado, a nota fiscal será enviada para este e-mail.</p>
+        ${comNota ? `<p>${notas.length === 1 ? 'A nota fiscal de serviço também segue' : `As ${notas.length} notas fiscais de serviço também seguem`} em anexo (ZIP com o PDF e o XML):</p>${tabelaDasNotas(notas)}` : ''}
         <p>Qualquer dúvida, é só responder esta mensagem.</p>
         <p>Equipe SmartPrice</p>
       `,
       attachments: anexos,
     });
-    console.log(`[notaFiscal] agendamento ${ag.id} (${ag.nome}) ${competencia}: ${boletos.length} boleto(s) enviado(s)`);
+    if (notas.length) await pool.query(`UPDATE notas_fiscais SET ultimo_email_enviado_em = NOW() WHERE id = ANY($1::int[])`, [notas.map((n) => n.id)]);
+    await marcarNotasEnviadas(emissao.porBoleto);
+    console.log(`[notaFiscal] agendamento ${ag.id} (${ag.nome}) ${competencia}: ${boletos.length} boleto(s) e ${notas.length} nota(s) enviados`);
     await avisarAdmin(
-      `[Boleto enviado] ${ag.nome} — ${mesAnoComp(competencia)}`,
-      `<p>O boleto de <b>${escapeHtml(ag.nome)}</b> foi gerado e enviado para ${escapeHtml(ag.email_cliente)}.</p>${html}<p>A nota fiscal sai sozinha quando o pagamento cair.</p>`
+      `[Boleto e nota enviados] ${ag.nome} — ${mesAnoComp(competencia)}${emissao.falhas.length ? ' — CONFERIR' : ''}`,
+      `<p>O boleto de <b>${escapeHtml(ag.nome)}</b> foi gerado e enviado para ${escapeHtml(ag.email_cliente)}${comNota ? ', junto com a nota fiscal' : ''}.</p>${html}
+       ${comNota ? tabelaDasNotas(notas) : ''}${listaDeFalhas(emissao.falhas)}
+       ${emissao.falhas.length ? '<p><b>Alguma nota não saiu.</b> Use o botão "Emitir nota" no boleto, em Financeiro → Notas Fiscais.</p>' : ''}`
     );
   } catch (err: any) {
-    console.error('[notaFiscal] boleto do agendamento', ag.id, err);
-    const falhas = [{ cnpj: 'boleto', erro: `Boleto não foi gerado/enviado: ${err?.message || err}` }];
-    await pool.query(`UPDATE nfse_lotes SET status = 'falhou', falhas = $2 WHERE id = $1`, [lote.id, JSON.stringify(falhas)]);
-    await avisarAdmin(`[ERRO] Boleto de ${ag.nome} — ${mesAnoComp(competencia)}`, `<p>O boleto de <b>${escapeHtml(ag.nome)}</b> não saiu.</p>${listaDeFalhas(falhas)}`);
+    console.error('[notaFiscal] e-mail do boleto do agendamento', ag.id, err);
+    const falhas = [...emissao.falhas, { cnpj: 'e-mail', erro: `Boleto${notas.length ? ' e nota' : ''} gerados, mas o e-mail não saiu: ${err?.message || err}` }];
+    await pool.query(`UPDATE nfse_lotes SET falhas = $2 WHERE id = $1`, [lote.id, JSON.stringify(falhas)]);
+    await avisarAdmin(`[ERRO] E-mail do boleto de ${ag.nome} — ${mesAnoComp(competencia)}`, `<p>O boleto${notas.length ? ' e a nota' : ''} de <b>${escapeHtml(ag.nome)}</b> foram gerados, mas o e-mail pro cliente não saiu.</p>${listaDeFalhas(falhas)}`);
   }
 }
 
-/** Boleto pago (webhook do Asaas): emite as notas dele e manda pro cliente. */
-export async function aoPagarBoleto(boleto: BoletoAsaas) {
-  const loteId = Number(/^nfse_lote:(\d+)$/.exec(boleto.ref)?.[1]);
-  if (!loteId) return;
+/** Emite as notas que faltam nos boletos de um lote e manda pro cliente (ZIP). */
+async function emitirEEnviarNotasDoLote(loteId: number, soBoletoId?: number) {
   const lote = (await pool.query('SELECT * FROM nfse_lotes WHERE id = $1', [loteId])).rows[0];
   const ag = lote?.agendamento_id ? (await pool.query('SELECT * FROM nfse_agendamentos WHERE id = $1', [lote.agendamento_id])).rows[0] : null;
-  if (!lote || !ag) {
-    await marcarNotasDoBoleto(boleto.id, [], 'erro');
-    await avisarAdmin(`[ERRO] Boleto pago sem agendamento`, `<p>O boleto ${escapeHtml(boleto.payment_id)} (${escapeHtml(boleto.nome || '')}) foi pago, mas o agendamento dele não existe mais. Emita a nota pela tela.</p>`);
-    return;
-  }
-  if (!NFSE_TOKEN) {
-    await marcarNotasDoBoleto(boleto.id, [], 'erro');
-    console.error('[notaFiscal] boleto pago mas este servidor não emite nota (sem NFSE_API_TOKEN)');
-    return;
-  }
-
-  const { idsAutorizados, falhas } = await emitirItensDoAgendamento(ag, boleto.itens, lote.competencia);
-  const notas = await notasAutorizadas(idsAutorizados);
+  if (!lote || !ag) throw new Error('Lote ou agendamento não encontrado.');
+  let boletos = await boletosDosRefs([`nfse_lote:${lote.id}`]);
+  if (soBoletoId) boletos = boletos.filter((b) => b.id === soBoletoId);
+  const emissao = await emitirNotasDosBoletos(ag, lote.competencia, boletos);
+  await pool.query(
+    `UPDATE nfse_lotes SET nota_ids = nota_ids || $2::int[], falhas = $3 WHERE id = $1`,
+    [lote.id, emissao.ids, JSON.stringify(emissao.falhas)]
+  );
+  const notas = await notasAutorizadas(emissao.ids);
   let enviado = false;
   if (notas.length && process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) {
     try {
       await enviarZipPorEmail(notas, lote.email_cliente, lote.nome);
+      await marcarNotasEnviadas(emissao.porBoleto);
       enviado = true;
     } catch (err) {
-      console.error('[notaFiscal] falha ao mandar a nota do boleto pago:', err);
+      console.error('[notaFiscal] falha ao mandar as notas do lote', lote.id, err);
     }
   }
-  await marcarNotasDoBoleto(boleto.id, idsAutorizados, falhas.length || !enviado ? 'erro' : 'enviada');
+  await avisarAdmin(
+    `[Notas dos boletos] ${lote.nome} — ${mesAnoComp(lote.competencia)}${enviado && !emissao.falhas.length ? ' — enviadas' : ' — CONFERIR'}`,
+    `${notas.length ? tabelaDasNotas(notas) : '<p>Nenhuma nota foi autorizada.</p>'}${listaDeFalhas(emissao.falhas)}
+     <p>${enviado ? `Notas enviadas para ${escapeHtml(lote.email_cliente)}.` : '<b>As notas NÃO foram enviadas ao cliente.</b>'}</p>`
+  );
+}
 
-  // Lote fecha quando todos os boletos dele foram pagos e as notas saíram.
-  const atualizado = (await pool.query(
-    `UPDATE nfse_lotes SET nota_ids = nota_ids || $2::int[], falhas = falhas || $3::jsonb WHERE id = $1 RETURNING *`,
-    [lote.id, idsAutorizados, JSON.stringify(falhas)]
-  )).rows[0];
+/** Boleto pago (webhook do Asaas): só dá baixa — a nota já foi junto com o boleto. */
+export async function aoPagarBoleto(boleto: BoletoAsaas) {
+  const loteId = Number(/^nfse_lote:(\d+)$/.exec(boleto.ref)?.[1]);
+  if (!loteId) return;
+  const lote = (await pool.query('SELECT * FROM nfse_lotes WHERE id = $1', [loteId])).rows[0];
+  if (!lote) return;
   const todos = await boletosDosRefs([boleto.ref]);
   const ativos = todos.filter((b) => b.status !== 'cancelado');
-  if (ativos.every((b) => b.status === 'pago' && (b.id === boleto.id ? !falhas.length && enviado : b.notas_status === 'enviada'))) {
-    await pool.query(`UPDATE nfse_lotes SET status = 'enviado', enviado_em = NOW() WHERE id = $1`, [lote.id]);
-  } else if (atualizado.status === 'aguardando_pagamento' && (falhas.length || !enviado)) {
-    await pool.query(`UPDATE nfse_lotes SET status = 'conferir' WHERE id = $1`, [lote.id]);
+  if (ativos.every((b) => b.status === 'pago' && b.notas_status === 'enviada')) {
+    await pool.query(`UPDATE nfse_lotes SET status = 'enviado', enviado_em = COALESCE(enviado_em, NOW()) WHERE id = $1`, [lote.id]);
   }
-
+  const semNota = boleto.notas_status !== 'enviada';
   await avisarAdmin(
-    `[Boleto pago] ${lote.nome} — ${mesAnoComp(lote.competencia)}${enviado ? ' — nota enviada' : ' — CONFERIR'}`,
-    `<p>O boleto de <b>${escapeHtml(lote.nome)}</b> (${moedaBr(Number(boleto.valor))}) foi pago.</p>
-     ${notas.length ? tabelaDasNotas(notas) : '<p>Nenhuma nota foi autorizada.</p>'}
-     ${listaDeFalhas(falhas)}
-     <p>${enviado ? `Nota enviada para ${escapeHtml(lote.email_cliente)}.` : '<b>A nota NÃO foi enviada ao cliente.</b> Confira em Financeiro → Notas Fiscais.'}</p>`
+    `[Boleto pago] ${lote.nome} — ${mesAnoComp(lote.competencia)}${semNota ? ' — nota NÃO enviada' : ''}`,
+    `<p>O boleto de <b>${escapeHtml(boleto.nome || lote.nome)}</b> (${moedaBr(Number(boleto.valor))}) foi pago.</p>
+     ${semNota ? '<p><b>A nota desse boleto ainda não foi enviada.</b> Use o botão "Emitir nota" em Financeiro → Notas Fiscais.</p>' : '<p>A nota já tinha ido junto com o boleto.</p>'}`
   );
 }
 
@@ -1109,23 +1158,37 @@ router.post('/lotes/:id/enviar', apiAuth, async (req: Request, res: Response) =>
   }
 });
 
-// Boleto pago cuja nota não saiu (prefeitura fora, etc.): tenta de novo.
+// Nota de um boleto que não saiu (prefeitura fora, etc.): tenta de novo e manda.
 router.post('/boletos/:id/emitir-nota', apiAuth, async (req: Request, res: Response) => {
   try {
     const b = (await pool.query(`SELECT * FROM boletos_asaas WHERE id = $1`, [req.params.id])).rows[0];
     if (!b) return res.status(404).json({ error: 'Boleto não encontrado.' });
-    if (b.status !== 'pago') return res.status(409).json({ error: 'Esse boleto ainda não foi pago.' });
+    if (b.status === 'cancelado') return res.status(409).json({ error: 'Esse boleto foi cancelado.' });
     if (b.notas_status === 'enviada' || b.notas_status === 'emitindo') return res.status(409).json({ error: 'A nota desse boleto já saiu ou está saindo.' });
-    // Só os CNPJs que ainda não têm nota autorizada deste boleto.
-    const jaSaiu = new Set((await notasAutorizadas(b.nota_ids)).map((n: any) => n.cnpj_tomador));
-    const pendentes = (b.itens as ItemCobrado[]).filter((i) => !jaSaiu.has(i.cnpj));
-    if (pendentes.length === 0) return res.status(409).json({ error: 'Todas as notas desse boleto já saíram.' });
-    await pool.query(`UPDATE boletos_asaas SET notas_status = 'emitindo' WHERE id = $1`, [b.id]);
-    setImmediate(() => { aoPagarBoleto({ ...b, itens: pendentes }).catch((e) => console.error('[notaFiscal] reemitir nota do boleto:', e)); });
+    const loteId = Number(/^nfse_lote:(\d+)$/.exec(b.ref)?.[1]);
+    if (!loteId) return res.status(409).json({ error: 'Esse boleto não é de um agendamento.' });
+    if (!NFSE_TOKEN) return res.status(500).json({ error: 'Este servidor não emite nota (sem NFSE_API_TOKEN).' });
+    setImmediate(() => { emitirEEnviarNotasDoLote(loteId, b.id).catch((e) => console.error('[notaFiscal] emitir nota do boleto:', e)); });
     res.json({ ok: true });
   } catch (err: any) {
     console.error('[notaFiscal] POST /boletos/:id/emitir-nota:', err);
     res.status(500).json({ error: 'Erro ao emitir a nota do boleto.' });
+  }
+});
+
+// Lote com boletos já enviados e sem nota: emite todas e manda num ZIP só.
+router.post('/lotes/:id/emitir-notas', apiAuth, async (req: Request, res: Response) => {
+  try {
+    const lote = (await pool.query('SELECT * FROM nfse_lotes WHERE id = $1', [req.params.id])).rows[0];
+    if (!lote) return res.status(404).json({ error: 'Lote não encontrado.' });
+    if (!NFSE_TOKEN) return res.status(500).json({ error: 'Este servidor não emite nota (sem NFSE_API_TOKEN).' });
+    const boletos = (await boletosDosRefs([`nfse_lote:${lote.id}`])).filter((b) => b.status !== 'cancelado');
+    if (!boletos.some((b) => b.notas_status !== 'enviada' && b.notas_status !== 'emitindo')) return res.status(409).json({ error: 'As notas desse lote já saíram ou estão saindo.' });
+    setImmediate(() => { emitirEEnviarNotasDoLote(lote.id).catch((e) => console.error('[notaFiscal] emitir notas do lote:', e)); });
+    res.json({ ok: true });
+  } catch (err: any) {
+    console.error('[notaFiscal] POST /lotes/:id/emitir-notas:', err);
+    res.status(500).json({ error: 'Erro ao emitir as notas do lote.' });
   }
 });
 
