@@ -17,6 +17,8 @@ interface Agendamento {
   boleto?: boolean;
   boleto_dia_venc?: number | null;
   boleto_modo?: 'total' | 'por_cnpj';
+  hora?: number;
+  envio?: 'email' | 'telegram';
 }
 
 interface BoletoDoLote {
@@ -235,7 +237,7 @@ export default function NotaFiscalAgendamentos({ onMudou }: { onMudou: () => voi
               <div key={ag.id} className="flex items-center justify-between gap-3 p-3 bg-zinc-50 dark:bg-zinc-800/50 rounded-xl">
                 <div className="min-w-0">
                   <p className={cn('text-sm font-bold truncate', ag.ativo ? 'text-black dark:text-white' : 'text-zinc-400')}>
-                    {ag.nome} · todo dia {ag.dia} às 10h{ag.boleto && ` · boleto vence dia ${ag.boleto_dia_venc}`}{!ag.ativo && ' (pausado)'}
+                    {ag.nome} · todo dia {ag.dia} às {ag.hora ?? 10}h{ag.boleto && ` · boleto vence dia ${ag.boleto_dia_venc}`}{ag.envio === 'telegram' && ' · vai pro seu Telegram'}{!ag.ativo && ' (pausado)'}
                   </p>
                   <p className="text-[11px] text-zinc-400 truncate">
                     {ag.itens.length} nota{ag.itens.length === 1 ? '' : 's'} · {moeda(total)} · {ag.email_cliente}

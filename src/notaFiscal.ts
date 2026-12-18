@@ -187,6 +187,8 @@ export async function ensureNotaFiscalSchema() {
     ALTER TABLE nfse_agendamentos ADD COLUMN IF NOT EXISTS boleto BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE nfse_agendamentos ADD COLUMN IF NOT EXISTS boleto_dia_venc SMALLINT;
     ALTER TABLE nfse_agendamentos ADD COLUMN IF NOT EXISTS boleto_modo VARCHAR(10) NOT NULL DEFAULT 'total';
+    ALTER TABLE nfse_agendamentos ADD COLUMN IF NOT EXISTS hora SMALLINT NOT NULL DEFAULT 10;
+    ALTER TABLE nfse_agendamentos ADD COLUMN IF NOT EXISTS envio VARCHAR(10) NOT NULL DEFAULT 'email';
   `);
   await ensureBoletoSchema();
 }
@@ -956,9 +958,69 @@ export async function aoPagarBoleto(boleto: BoletoAsaas) {
   );
 }
 
+// ── Envio pelo Telegram (pro José repassar ao cliente) ──
+// Bot e conversa do José: TELEGRAM_NFSE_BOT_TOKEN e TELEGRAM_NFSE_CHAT_ID no .env.
+async function telegram(metodo: string, corpo: FormData | Record<string, unknown>) {
+  const token = process.env.TELEGRAM_NFSE_BOT_TOKEN;
+  if (!token || !process.env.TELEGRAM_NFSE_CHAT_ID) throw new Error('Telegram das notas não configurado (TELEGRAM_NFSE_BOT_TOKEN/CHAT_ID).');
+  const ehForm = corpo instanceof FormData;
+  const res = await fetch(`https://api.telegram.org/bot${token}/${metodo}`, {
+    method: 'POST',
+    body: ehForm ? corpo : JSON.stringify(corpo),
+    headers: ehForm ? undefined : { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(60000),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!data.ok) throw new Error(`Telegram respondeu ${res.status}: ${data.description || 'erro'}`);
+}
+
+async function enviarArquivoTelegram(nome: string, conteudo: Buffer, tipo: string, legenda?: string) {
+  const form = new FormData();
+  form.append('chat_id', String(process.env.TELEGRAM_NFSE_CHAT_ID));
+  if (legenda) form.append('caption', legenda.slice(0, 1000));
+  form.append('document', new Blob([conteudo], { type: tipo }), nome);
+  await telegram('sendDocument', form);
+}
+
+/** Manda o resumo, o PDF de cada nota e o ZIP pro Telegram do José. */
+async function enviarNotasTelegram(notas: any[], nome: string, competencia: string, falhas: { cnpj: string; erro: string }[]) {
+  const total = notas.reduce((s, n) => s + Number(n.valor), 0);
+  const linhas = notas.map((n) => `Nº ${n.numero_nota} — ${formatCnpj(n.cnpj_tomador)} — ${moedaBr(Number(n.valor))}`).join('\n');
+  const erros = falhas.length ? `\n\nNÃO SAÍRAM (${falhas.length}):\n${falhas.map((f) => `${/^\d{14}$/.test(f.cnpj) ? formatCnpj(f.cnpj) : f.cnpj} — ${f.erro}`).join('\n')}` : '';
+  await telegram('sendMessage', {
+    chat_id: process.env.TELEGRAM_NFSE_CHAT_ID,
+    text: `Notas fiscais de ${nome} — ${mesAnoComp(competencia)}\n${notas.length} nota${notas.length === 1 ? '' : 's'}, total ${moedaBr(total)}\n\n${linhas}${erros}\n\nOs PDFs vêm a seguir, pra repassar ao cliente.`,
+  });
+  for (const n of notas) {
+    const xml = await baixarXmlOficial(n);
+    await enviarArquivoTelegram(`nota-fiscal-${n.numero_nota || n.id}-${n.cnpj_tomador}.pdf`, await pdfDaNota(n, xml), 'application/pdf', `Nº ${n.numero_nota} — ${n.nome_tomador || formatCnpj(n.cnpj_tomador)} — ${moedaBr(Number(n.valor))}`);
+  }
+  if (notas.length > 1) await enviarArquivoTelegram(nomeDoZip(notas, nome), await montarZipDasNotas(notas), 'application/zip', 'Todas as notas (PDF + XML)');
+}
+
 async function executarAgendamento(ag: any, competencia: string) {
   if (ag.boleto) return cobrarAgendamento(ag, competencia);
   const { idsAutorizados, falhas } = await emitirItensDoAgendamento(ag, ag.itens, competencia);
+
+  if (ag.envio === 'telegram') {
+    const notas = await notasAutorizadas(idsAutorizados);
+    let enviado = false;
+    try {
+      await enviarNotasTelegram(notas, ag.nome, competencia, falhas);
+      enviado = notas.length > 0;
+    } catch (err) {
+      console.error('[notaFiscal] falha ao mandar as notas no Telegram:', err);
+      await avisarAdmin(`[ERRO] Telegram das notas de ${ag.nome}`, `<p>As notas foram emitidas, mas não consegui mandar no Telegram: ${escapeHtml(String((err as any)?.message || err))}</p>${notas.length ? tabelaDasNotas(notas) : ''}${listaDeFalhas(falhas)}`);
+    }
+    const lote = await pool.query(
+      `INSERT INTO nfse_lotes (agendamento_id, nome, competencia, nota_ids, falhas, email_cliente, status, enviado_em)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [ag.id, ag.nome, competencia, idsAutorizados, JSON.stringify(falhas), ag.email_cliente,
+        !idsAutorizados.length ? 'falhou' : enviado && !falhas.length ? 'enviado' : 'conferir', enviado ? new Date() : null]
+    );
+    console.log(`[notaFiscal] agendamento ${ag.id} (${ag.nome}) ${competencia}: ${idsAutorizados.length} nota(s) no Telegram, ${falhas.length} falha(s)`);
+    return lote.rows[0];
+  }
 
   const lote = await pool.query(
     `INSERT INTO nfse_lotes (agendamento_id, nome, competencia, nota_ids, falhas, email_cliente, status)
@@ -995,10 +1057,10 @@ async function rodarAgendamentosVencidos() {
   agendadorRodando = true;
   try {
     const agora = agoraEmBacabal();
-    if (agora.hora < HORA_AGENDAMENTO) return;
+    // Cada agendamento tem a sua hora (padrão 10h).
     const vencidos = await pool.query(
-      `SELECT * FROM nfse_agendamentos WHERE ativo AND dia <= $1 AND ultima_competencia IS DISTINCT FROM $2 ORDER BY id`,
-      [agora.dia, agora.competencia]
+      `SELECT * FROM nfse_agendamentos WHERE ativo AND (dia < $1 OR (dia = $1 AND hora <= $3)) AND ultima_competencia IS DISTINCT FROM $2 ORDER BY id`,
+      [agora.dia, agora.competencia, agora.hora]
     );
     for (const ag of vencidos.rows) {
       // Marca o mês ANTES de emitir: se o servidor cair no meio, não emite de novo.
