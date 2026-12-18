@@ -545,8 +545,9 @@ async function notasAutorizadas(ids: number[]) {
   return result.rows;
 }
 
-async function montarZipDasNotas(notas: any[]): Promise<Buffer> {
+async function montarZipDasNotas(notas: any[], extras: { filename: string; content: Buffer }[] = []): Promise<Buffer> {
   const zip = new JSZip();
+  for (const e of extras) zip.file(e.filename, e.content);
   for (const nota of notas) {
     const xml = await baixarXmlOficial(nota);
     const base = `nota-fiscal-${nota.numero_nota || nota.id}-${nota.cnpj_tomador}`;
@@ -871,8 +872,10 @@ async function cobrarAgendamento(ag: any, competencia: string) {
   const notas = await notasAutorizadas(emissao.ids);
 
   try {
-    const { anexos, html } = await anexosEHtmlDosBoletos(boletos);
-    if (notas.length) anexos.push({ filename: nomeDoZip(notas, ag.nome), content: await montarZipDasNotas(notas), contentType: 'application/zip' });
+    // Um anexo só: ZIP com os PDFs dos boletos e as notas (PDF + XML).
+    const { anexos: pdfsBoletos, html } = await anexosEHtmlDosBoletos(boletos);
+    const nomeZip = notas.length ? nomeDoZip(notas, ag.nome) : `${nomeSeguroWindows(`${ag.nome} - boletos - ${mesAnoComp(competencia).replace('/', '-')}`)}.zip`;
+    const anexos = [{ filename: nomeZip, content: await montarZipDasNotas(notas, pdfsBoletos), contentType: 'application/zip' }];
     // Só no assunto: cobra em dezembro a mensalidade de novembro (mês já usado).
     const referencia = mesPorExtenso(mesAnterior(competencia));
     const um = boletos.length === 1;
@@ -883,10 +886,10 @@ async function cobrarAgendamento(ag: any, competencia: string) {
       subject: `${um ? 'Boleto' : 'Boletos'}${comNota ? ` e nota${notas.length === 1 ? '' : 's'} fiscal${notas.length === 1 ? '' : 'is'}` : ''} do sistema SmartPrice — mensalidade de ${referencia}`,
       html: `
         <p>Olá!</p>
-        <p>${um ? 'Segue o boleto referente' : `Seguem os ${boletos.length} boletos referentes`} à mensalidade do sistema <b>SmartPrice</b> (PDF em anexo):</p>
+        <p>${um ? 'Segue o boleto referente' : `Seguem os ${boletos.length} boletos referentes`} à mensalidade do sistema <b>SmartPrice</b>${comNota ? ', junto com as notas fiscais,' : ''} num arquivo ZIP em anexo:</p>
         ${html}
         <p>Se preferir, é só clicar em "pagar online" pra pagar por boleto ou Pix.</p>
-        ${comNota ? `<p>${notas.length === 1 ? 'A nota fiscal de serviço também segue' : `As ${notas.length} notas fiscais de serviço também seguem`} em anexo (ZIP com o PDF e o XML):</p>${tabelaDasNotas(notas)}` : ''}
+        ${comNota ? `<p>${notas.length === 1 ? 'Nota fiscal de serviço' : `Notas fiscais de serviço (${notas.length})`} — no mesmo ZIP, com o PDF e o XML:</p>${tabelaDasNotas(notas)}` : ''}
         <p>Qualquer dúvida, é só responder esta mensagem.</p>
         <p>Equipe SmartPrice</p>
       `,
